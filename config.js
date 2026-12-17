@@ -6,6 +6,7 @@ window.CONFIG = {
   SUPABASE_ANON_KEY: "sb_publishable_Bk8VgktpuSKu5zVe4YcyYQ_rFVpM6eB",
 
   SITE_NAME: "CoreEngineers",
+  CONTACT_EMAIL: "", // optional: shown on the Terms & Privacy page for questions and takedown requests
   TAGLINE: "Practical articles, notes and news on civil and mechanical engineering, written by students and working engineers and reviewed before publishing.",
 
   // Free, open list of ~10,000 universities worldwide (country, name, e-mail domains).

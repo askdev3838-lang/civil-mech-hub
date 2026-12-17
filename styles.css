@@ -276,3 +276,74 @@ body.admin-mode .table, body.admin-mode .tr { border-color: #e3e5e8; }
   .card h2 { font-size: 1.15rem; }
   .prose { font-size: 1.12rem; }
 }
+
+/* ---------- sign-up page ---------- */
+.signup { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); max-width: 1120px; margin: 32px auto;
+  border: 1px solid var(--line-2); border-radius: 16px; overflow: hidden; background: #fff; box-shadow: 0 10px 40px rgba(0,0,0,.05); }
+.signup-side { background: linear-gradient(160deg, #0f6e66 0%, #0b4f4a 100%); color: #eaf5f3; padding: 40px 36px; }
+.signup-brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.05rem; }
+.signup-brand .mark { background: #fff; color: var(--brand); }
+.signup-side h1 { font-family: var(--serif); font-weight: 400; font-size: 2.2rem; line-height: 1.1; margin: 32px 0 12px; color: #fff; }
+.signup-side .lede { color: #cfe6e2; margin: 0 0 26px; }
+.perks { list-style: none; padding: 0; margin: 0 0 30px; display: grid; gap: 14px; }
+.perks li { display: grid; gap: 2px; padding-left: 28px; position: relative; font-size: .92rem; }
+.perks li::before { content: "✓"; position: absolute; left: 0; top: 0; width: 18px; height: 18px; border-radius: 50%; background: rgba(255,255,255,.16);
+  display: grid; place-items: center; font-size: .7rem; }
+.perks b { color: #fff; }
+.perks span { color: #bcdcd7; font-size: .85rem; }
+.why { background: rgba(0,0,0,.16); border-radius: 12px; padding: 18px 20px; }
+.why h3 { font-size: .95rem; margin: 0 0 10px; color: #fff; }
+.why dl { margin: 0; display: grid; gap: 8px; font-size: .84rem; }
+.why dt { font-weight: 600; color: #fff; }
+.why dd { margin: 0 0 4px; color: #c7e2dd; }
+.why .privacy { font-size: .82rem; color: #d8ece9; margin: 14px 0 0; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.15); }
+.why .privacy a { color: #fff; }
+
+.signup-main { padding: 40px 44px; }
+.signup-main h2 { font-size: 1.6rem; margin: 0 0 4px; }
+.signup-form { gap: 22px; }
+.step { border: 1px solid var(--line-2); border-radius: 12px; padding: 18px 20px 20px; display: grid; gap: 16px; }
+.step legend { font-weight: 700; font-size: 1rem; padding: 0 8px; }
+.req { color: var(--danger); }
+.pw { position: relative; display: block; }
+.pw input { padding-right: 64px; }
+.pw-toggle { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font-size: .82rem; color: var(--brand); font-weight: 600; }
+.meter { display: block; height: 4px; background: var(--line); border-radius: 4px; overflow: hidden; }
+.meter span { display: block; height: 100%; width: 0; transition: width .2s, background .2s; }
+.meter .weak { background: var(--danger); } .meter .fair { background: #e0a100; } .meter .good { background: #5aa469; } .meter .strong { background: var(--ok); }
+.stream-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.stream-card { position: relative; cursor: pointer; }
+.stream-card input { position: absolute; opacity: 0; }
+.stream-card .sc-body { display: grid; gap: 4px; border: 1.5px solid var(--line-2); border-radius: 10px; padding: 14px 16px; font-weight: 400; transition: .15s; }
+.stream-card .sc-body small { color: var(--muted); font-size: .8rem; }
+.stream-card:hover .sc-body { border-color: #b9c4c2; }
+.stream-card input:checked + .sc-body { border-color: var(--brand); background: var(--brand-soft); box-shadow: 0 0 0 3px #cfe3df; }
+.stream-card input:focus-visible + .sc-body { outline: 2px solid var(--brand); }
+.agree { display: grid; gap: 12px; background: var(--soft); border-radius: 12px; padding: 16px 18px; }
+.agree .check { font-size: .88rem; line-height: 1.5; }
+.agree a { color: var(--brand); }
+.btn.block { width: 100%; text-align: center; }
+.center { text-align: center; }
+.done-box { max-width: 460px; margin: 64px auto; text-align: center; border: 1px solid var(--line-2); border-radius: 16px; padding: 40px 28px; }
+.done-icon { font-size: 2.6rem; }
+
+/* ---------- terms & policies ---------- */
+.legal { max-width: 760px; margin: 0 auto; padding-top: 12px; }
+.legal-body { font-size: 1rem; line-height: 1.7; color: var(--ink-2); }
+.legal-body h2 { font-size: 1.5rem; margin: 24px 0 8px; color: var(--ink); }
+.legal-body h3 { font-size: 1.05rem; margin: 22px 0 6px; color: var(--ink); }
+.legal-body a { color: var(--brand); }
+.ptable { width: 100%; border-collapse: collapse; font-size: .88rem; margin: 8px 0 16px; }
+.ptable th, .ptable td { text-align: left; vertical-align: top; padding: 9px 10px; border-bottom: 1px solid var(--line-2); }
+.ptable th { background: var(--soft); font-weight: 600; }
+.site-footer a { color: inherit; }
+
+@media (max-width: 900px) {
+  .signup { grid-template-columns: 1fr; margin: 0 -24px; border-radius: 0; border-left: 0; border-right: 0; }
+  .signup-side { padding: 28px 24px; }
+  .signup-side h1 { margin-top: 18px; font-size: 1.8rem; }
+  .signup-main { padding: 28px 24px; }
+  .stream-cards { grid-template-columns: 1fr; }
+  .ptable { display: block; overflow-x: auto; }
+}
+@media (max-width: 640px) { .signup { margin: 0 -16px; } .signup-main, .signup-side { padding-left: 16px; padding-right: 16px; } }

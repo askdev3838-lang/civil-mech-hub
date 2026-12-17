@@ -696,42 +696,90 @@ async function pageRegister() {
   const years = [];
   for (let y = thisYear + 6; y >= thisYear - 50; y--) years.push(y);
 
-  view(`<div class="auth wide">
-    <h1>Create your account</h1>
-    <p class="muted">For civil and mechanical engineering students, graduates and professionals.</p>
-    <form id="f" class="form" novalidate>
-      <label>Full name<input name="full_name" required maxlength="80" autocomplete="name"></label>
-      <label>Email<input name="email" type="email" required autocomplete="email">
-        <small class="muted">Using your college e-mail helps the admin verify you faster.</small></label>
-      <label>Password<input name="password" type="password" minlength="8" required autocomplete="new-password">
-        <small class="muted">At least 8 characters.</small></label>
-      <label>Country
-        <select name="country" id="country" required><option value="">Loading countries…</option></select></label>
-      <label>College / University
-        <input name="college" id="college" list="colleges" required maxlength="200" placeholder="Start typing to search" autocomplete="off">
-        <datalist id="colleges"></datalist>
-        <small id="college-hint" class="muted"></small></label>
-      <div class="two">
-        <label>Stream
-          <select name="stream" id="stream" required>
-            <option value="">Select…</option>
-            ${STREAMS.map((s) => `<option>${s}</option>`).join("")}
-          </select></label>
-        <label>Specialization
-          <select name="specialization" id="specialization" disabled><option value="">Choose stream first</option></select></label>
+  view(`<div class="signup">
+    <aside class="signup-side">
+      <div class="signup-brand"><span class="mark">CE</span> ${esc(CONFIG.SITE_NAME)}</div>
+      <h1>Join the engineering community</h1>
+      <p class="lede">Free for civil and mechanical engineering students, graduates and professionals.</p>
+      <ul class="perks">
+        <li><b>Read everything</b><span>Full research papers, R&amp;D news and member articles</span></li>
+        <li><b>Write and publish</b><span>Share your work in any language. Editors review it before it goes live</span></li>
+        <li><b>Discuss</b><span>Comment and ask questions under any article</span></li>
+        <li><b>Get verified</b><span>Earn a ✓ badge once the editors confirm your college</span></li>
+      </ul>
+      <div class="why">
+        <h3>Why we ask for these details</h3>
+        <dl>
+          <dt>Name</dt><dd>Shown on your articles and comments, so readers know who wrote them.</dd>
+          <dt>College &amp; country</dt><dd>Lets the editors confirm you are a real student or engineer. A college e-mail speeds this up.</dd>
+          <dt>Stream &amp; specialization</dt><dd>Puts your articles in the right section and helps us show you relevant research.</dd>
+          <dt>Year of passing</dt><dd>Tells readers whether you are a student or a working engineer.</dd>
+        </dl>
+        <p class="privacy">🔒 Your e-mail address and password are never shown to anyone. We don't sell your data.
+          <a href="#/terms?s=privacy" target="_blank" rel="noopener">Privacy Policy</a></p>
       </div>
-      <div class="two">
-        <label>Year of passing
-          <select name="year_of_passing" required>
-            <option value="">Select…</option>
-            ${years.map((y) => `<option>${y}</option>`).join("")}
-          </select></label>
-      </div>
-      <label class="check"><input type="checkbox" name="agree" required>
-        I will only post content related to civil or mechanical engineering, and I understand every article is reviewed before publishing.</label>
-      <button class="btn" type="submit">Create account</button>
-    </form>
-    <p class="muted">Already have an account? <a href="#/login">Sign in</a></p>
+    </aside>
+
+    <div class="signup-main">
+      <h2>Create your account</h2>
+      <p class="muted">Takes about a minute. Fields marked <span class="req">*</span> are required.</p>
+      <form id="f" class="form signup-form" novalidate>
+        <fieldset class="step">
+          <legend><span class="num">1</span> Your account</legend>
+          <label><span>Full name <span class="req">*</span></span><input name="full_name" required maxlength="80" autocomplete="name" placeholder="e.g. Priya Raman">
+            <small class="muted">Use your real name. It appears on everything you publish.</small></label>
+          <label><span>E-mail <span class="req">*</span></span><input name="email" type="email" required autocomplete="email" placeholder="you@college.edu">
+            <small class="muted">We send a confirmation link here. A college e-mail gets you verified faster.</small></label>
+          <label><span>Password <span class="req">*</span></span>
+            <span class="pw"><input name="password" id="pw" type="password" minlength="8" required autocomplete="new-password" placeholder="At least 8 characters">
+              <button type="button" class="linkish pw-toggle" id="pw-toggle">Show</button></span>
+            <span class="meter" aria-hidden="true"><span id="pw-bar"></span></span>
+            <small class="muted" id="pw-hint">Use 8 or more characters with a mix of letters, numbers and symbols.</small></label>
+        </fieldset>
+
+        <fieldset class="step">
+          <legend><span class="num">2</span> Your education</legend>
+          <label><span>Country <span class="req">*</span></span>
+            <select name="country" id="country" required><option value="">Loading countries…</option></select></label>
+          <label><span>College / University <span class="req">*</span></span>
+            <input name="college" id="college" list="colleges" required maxlength="200" placeholder="Start typing to search ~10,000 universities" autocomplete="off">
+            <datalist id="colleges"></datalist>
+            <small id="college-hint" class="muted">Not in the list? Type the full name. The editors will check it.</small></label>
+          <label><span>Year of passing <span class="req">*</span></span>
+            <select name="year_of_passing" required>
+              <option value="">Select year…</option>
+              ${years.map((y) => `<option>${y}</option>`).join("")}
+            </select>
+            <small class="muted">Your graduation year, past or expected.</small></label>
+        </fieldset>
+
+        <fieldset class="step">
+          <legend><span class="num">3</span> Your field</legend>
+          <div class="stream-cards" role="radiogroup" aria-label="Stream">
+            <label class="stream-card"><input type="radio" name="stream" value="Civil Engineering" required>
+              <span class="sc-body"><b>Civil Engineering</b><small>Structures, geotechnics, transport, water, construction…</small></span></label>
+            <label class="stream-card"><input type="radio" name="stream" value="Mechanical Engineering">
+              <span class="sc-body"><b>Mechanical Engineering</b><small>Thermal, design, manufacturing, automobile, robotics…</small></span></label>
+          </div>
+          <label><span>Specialization <span class="muted small">(optional)</span></span>
+            <select name="specialization" id="specialization" disabled><option value="">Choose your stream first</option></select></label>
+        </fieldset>
+
+        <div class="agree">
+          <label class="check"><input type="checkbox" name="agree_terms">
+            <span>I have read and agree to the <a href="#/terms" target="_blank" rel="noopener">Terms of Use</a> and
+            <a href="#/terms?s=privacy" target="_blank" rel="noopener">Privacy Policy</a>. <span class="req">*</span></span></label>
+          <label class="check"><input type="checkbox" name="agree_rules">
+            <span>I will follow the <a href="#/terms?s=guidelines" target="_blank" rel="noopener">Community Guidelines</a>: only original civil or
+            mechanical engineering content, sources credited, no plagiarism, spam or abuse. <span class="req">*</span></span></label>
+          <label class="check"><input type="checkbox" name="agree_age">
+            <span>I am at least 16 years old. <span class="req">*</span></span></label>
+        </div>
+
+        <button class="btn big block" type="submit">Create account</button>
+        <p class="muted small center">Already a member? <a href="#/login">Sign in</a></p>
+      </form>
+    </div>
   </div>`);
 
   const form = document.getElementById("f");
@@ -761,12 +809,30 @@ async function pageRegister() {
     const email = form.email.value;
     if (uni && emailMatchesUni(email, uni)) { hint.textContent = "✓ Your e-mail matches this college."; hint.className = "ok"; }
     else if (uni) { hint.textContent = "✓ College found in our list."; hint.className = "ok"; }
-    else { hint.textContent = "Not in our list — that's fine, the admin will verify it manually."; hint.className = "muted"; }
+    else { hint.textContent = "Not in our list. That's fine: the editors will check it."; hint.className = "muted"; }
   };
-  document.getElementById("stream").addEventListener("change", (e) => {
-    const sel = document.getElementById("specialization");
-    sel.disabled = !e.target.value;
-    sel.innerHTML = e.target.value ? specOptions(streamCat(e.target.value), "") : `<option value="">Choose stream first</option>`;
+  form.querySelectorAll("input[name=stream]").forEach((r) =>
+    r.addEventListener("change", () => {
+      const sel = document.getElementById("specialization");
+      sel.disabled = false;
+      sel.innerHTML = specOptions(streamCat(r.value), "");
+    })
+  );
+  // Password: show/hide and a simple strength meter
+  const pw = document.getElementById("pw");
+  document.getElementById("pw-toggle").addEventListener("click", (e) => {
+    pw.type = pw.type === "password" ? "text" : "password";
+    e.target.textContent = pw.type === "password" ? "Show" : "Hide";
+  });
+  pw.addEventListener("input", () => {
+    const v = pw.value;
+    const score = (v.length >= 8) + (v.length >= 12) + /[a-z]/.test(v) * /[A-Z]/.test(v) + /\d/.test(v) + /[^\w\s]/.test(v);
+    const lvl = !v ? 0 : v.length < 8 ? 1 : score <= 2 ? 2 : score <= 3 ? 3 : 4;
+    const bar = document.getElementById("pw-bar");
+    bar.style.width = [0, 25, 50, 75, 100][lvl] + "%";
+    bar.className = ["", "weak", "fair", "good", "strong"][lvl];
+    document.getElementById("pw-hint").textContent = ["Use 8 or more characters with a mix of letters, numbers and symbols.",
+      "Too short: use at least 8 characters.", "Fair: add numbers, symbols or capital letters.", "Good password.", "Strong password."][lvl];
   });
   document.getElementById("country").addEventListener("change", fillColleges);
   collegeIn.addEventListener("input", updateHint);
@@ -781,9 +847,11 @@ async function pageRegister() {
     if ((d.password || "").length < 8) throw new Error("Password must be at least 8 characters.");
     if (!d.country?.trim()) throw new Error("Please select your country.");
     if ((d.college || "").trim().length < 3) throw new Error("Please enter your college.");
-    if (!STREAMS.includes(d.stream)) throw new Error("Please select your stream.");
+    if (!STREAMS.includes(d.stream)) throw new Error("Please choose Civil or Mechanical Engineering.");
     if (!(year >= thisYear - 50 && year <= thisYear + 6)) throw new Error("Please select your year of passing.");
-    if (!d.agree) throw new Error("Please accept the posting rules.");
+    if (!d.agree_terms) throw new Error("Please agree to the Terms of Use and Privacy Policy.");
+    if (!d.agree_rules) throw new Error("Please agree to follow the Community Guidelines.");
+    if (!d.agree_age) throw new Error("You must be at least 16 years old to join.");
 
     const { data, error } = await sb.auth.signUp({
       email: d.email.trim(),
@@ -794,6 +862,8 @@ async function pageRegister() {
           full_name, country: d.country.trim(), college: d.college.trim(), stream: d.stream,
           specialization: SPECIALIZATIONS[streamCat(d.stream)].includes(d.specialization) ? d.specialization : "",
           year_of_passing: String(year),
+          terms_version: TERMS_VERSION,
+          terms_accepted_at: new Date().toISOString(),
         },
       },
     });
@@ -803,8 +873,9 @@ async function pageRegister() {
       toast("Welcome!");
       location.hash = "#/";
     } else {
-      view(`<div class="empty"><h2>Check your e-mail</h2>
-        <p>We sent a confirmation link to <b>${esc(d.email)}</b>. Click it to activate your account.</p></div>`);
+      view(`<div class="done-box"><div class="done-icon">✉️</div><h2>Check your e-mail</h2>
+        <p>We sent a confirmation link to <b>${esc(d.email)}</b>.<br>Click it to activate your account, then sign in.</p>
+        <p class="muted small">Nothing after a few minutes? Check your spam folder.</p></div>`);
     }
   });
 }
@@ -1196,12 +1267,115 @@ async function pageAdminUsers() {
   });
 }
 
+// ------------------------------------------------------------------ terms, privacy, guidelines
+const TERMS_VERSION = "2026-12-17";
+
+function pageTerms() {
+  const sec = qs().get("s") || "terms";
+  const site = esc(CONFIG.SITE_NAME);
+  const contact = CONFIG.CONTACT_EMAIL
+    ? `e-mail <a href="mailto:${esc(CONFIG.CONTACT_EMAIL)}">${esc(CONFIG.CONTACT_EMAIL)}</a>`
+    : "contact the editors through your account";
+  const t = (k, label) => `<a class="tab ${sec === k ? "active" : ""}" href="#/terms?s=${k}">${label}</a>`;
+  const pages = {
+    terms: `
+      <h2>Terms of Use</h2>
+      <p>These terms apply when you use ${site}. By creating an account you agree to them.</p>
+      <h3>1. Who can join</h3>
+      <p>${site} is for students, graduates and professionals in civil and mechanical engineering. You must be at least 16 years old.
+        You must give true information about yourself when you register, and keep your password private.
+        You are responsible for everything posted from your account.</p>
+      <h3>2. What you can post</h3>
+      <p>Articles, comments and files must be about civil or mechanical engineering or their specializations, and must follow the
+        <a href="#/terms?s=guidelines">Community Guidelines</a>. Every article is reviewed by the editors before it is published.
+        The editors may reject, unpublish, edit for formatting or remove any content, and may suspend accounts that break these terms.</p>
+      <h3>3. Your content stays yours</h3>
+      <p>You keep the copyright in what you write. By posting it, you allow ${site} to display, store, translate automatically and share it
+        on this website, without payment. You can delete your articles and comments at any time.
+        You confirm that you have the right to post everything you upload, including images, drawings, data and files.</p>
+      <h3>4. Content from other sources</h3>
+      <p>${site} also shows research abstracts and news summaries collected from public sources. Research abstracts are republished under
+        their open licences (such as CC BY 4.0), with credit and a link to the original. News and patent items show a short summary and link to the
+        original story. These remain the property of their owners.</p>
+      <h3>5. Engineering information is not professional advice</h3>
+      <p>Articles are written by members for learning and discussion. They are not checked as professional engineering advice.
+        Always follow the applicable codes and standards, and have designs, calculations and site decisions checked by a qualified engineer.</p>
+      <h3>6. Translations</h3>
+      <p>The translate button uses automatic machine translation, which may not be exact. The original language version is the one that counts.</p>
+      <h3>7. Service and changes</h3>
+      <p>${site} is provided free and "as is". We may change, pause or stop parts of the service, and may update these terms.
+        If we make important changes, we will tell members on the site. Continuing to use ${site} means you accept the updated terms.</p>
+      <h3>8. Contact</h3>
+      <p>For questions, takedown requests or to report content, ${contact}.</p>`,
+    privacy: `
+      <h2>Privacy Policy</h2>
+      <p>This explains what ${site} collects, why, and what you can do about it.</p>
+      <h3>What we collect and why</h3>
+      <table class="ptable">
+        <tr><th>Information</th><th>Why</th><th>Who can see it</th></tr>
+        <tr><td>Full name</td><td>Shown on your articles and comments</td><td>Everyone</td></tr>
+        <tr><td>College, country, stream, specialization, year of passing</td><td>To verify you are a genuine student or engineer, place your articles in the right section and show readers your background</td><td>Everyone (shown with your articles)</td></tr>
+        <tr><td>E-mail address</td><td>To sign you in, confirm your account and reset your password. The editors also use it to check that it matches your college</td><td>Only you and the editors</td></tr>
+        <tr><td>Password</td><td>To protect your account. It is stored encrypted; nobody, including the editors, can read it</td><td>Nobody</td></tr>
+        <tr><td>Articles, comments and uploaded files</td><td>To publish them</td><td>Everyone once published; only you and the editors before that</td></tr>
+        <tr><td>Date you accepted these terms</td><td>To keep a record of your agreement</td><td>Only the editors</td></tr>
+      </table>
+      <h3>What we don't do</h3>
+      <p>We don't sell or rent your data, show ads, or use tracking or advertising cookies. Your browser stores a sign-in token and your preferred
+        reading language so you stay signed in.</p>
+      <h3>Services we use</h3>
+      <ul>
+        <li><b>Supabase</b> stores accounts, articles and files.</li>
+        <li><b>GitHub Pages</b> hosts the website.</li>
+        <li><b>Translation:</b> when you click Translate, the article text is translated by your browser or, if your browser can't, sent to the MyMemory
+          translation service. Your personal details are not sent.</li>
+        <li>The list of universities comes from the open Hipo university-domains list.</li>
+      </ul>
+      <h3>Your choices</h3>
+      <ul>
+        <li>You can edit or delete your articles and comments at any time.</li>
+        <li>To correct your details or delete your account and personal data, ${contact}. We will do it within 30 days.</li>
+        <li>When we delete your account, your comments are deleted with it, and the editors also delete your articles unless you ask us to keep them.</li>
+      </ul>`,
+    guidelines: `
+      <h2>Community Guidelines</h2>
+      <p>${site} works because members share useful, honest engineering knowledge. Please:</p>
+      <h3>Do</h3>
+      <ul>
+        <li>Write about civil or mechanical engineering and their specializations: design, analysis, materials, construction, manufacturing,
+          site experience, research, case studies and careers in these fields.</li>
+        <li>Post your own work, in any language. Explain your assumptions, show units and cite codes and standards where you use them.</li>
+        <li>Credit every source: link to papers, standards, books and websites you used, and name the owner of any image that isn't yours.</li>
+        <li>Be respectful in comments. Disagree with ideas, not people.</li>
+      </ul>
+      <h3>Don't</h3>
+      <ul>
+        <li>Copy other people's articles, papers, notes or answers (plagiarism), or upload books, paid standards or software you don't have rights to share.</li>
+        <li>Post exam papers or answers from ongoing exams, or anything confidential from your employer or clients.</li>
+        <li>Post advertising, spam, referral links, or off-topic content.</li>
+        <li>Harass, insult or threaten anyone, or post hateful, violent, sexual or illegal content.</li>
+        <li>Share other people's personal information.</li>
+        <li>Present unsafe practices as advice without clear warnings.</li>
+      </ul>
+      <h3>What happens if the guidelines are broken</h3>
+      <p>The editors may reject or remove the content. Repeated or serious problems can lead to the account being suspended.
+        To report something, ${contact}.</p>`,
+  };
+  view(`<div class="legal">
+    <h1>Terms &amp; policies</h1>
+    <p class="muted small">Last updated ${fmtDate(TERMS_VERSION)}</p>
+    <div class="tabs">${t("terms", "Terms of Use")}${t("privacy", "Privacy Policy")}${t("guidelines", "Community Guidelines")}</div>
+    <div class="legal-body">${pages[sec] || pages.terms}</div>
+  </div>`);
+}
+
 // ------------------------------------------------------------------ router
 const routes = [
   [/^\/?$/, pageHome],
   [/^\/article\/(\d+)$/, pageArticle],
   [/^\/login$/, pageLogin],
   [/^\/register$/, pageRegister],
+  [/^\/terms$/, pageTerms],
   [/^\/forgot$/, pageForgot],
   [/^\/reset$/, pageReset],
   [/^\/write$/, () => pageWrite()],
