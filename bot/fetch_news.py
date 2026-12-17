@@ -113,18 +113,32 @@ def parse_feed(xml_bytes: bytes):
         }
 
 
+# A story is kept only if its headline or summary mentions at least one of these words.
+RELEVANT = re.compile(
+    r"engineer|construct|infrastructure|bridge|tunnel|concrete|cement|steel|structur|geotech|soil|foundation|"
+    r"highway|road|rail|metro|expressway|dam|canal|irrigation|water|sewage|wastewater|drain|survey|"
+    r"seismic|earthquake|coastal|port|harbour|harbor|building|housing|smart city|urban|"
+    r"mechanic|machin|manufactur|factory|turbine|engine|motor|vehicle|automo|\bev\b|robot|mechatron|"
+    r"hvac|refrigerat|heat|thermal|boiler|pump|compressor|power plant|energy|weld|cnc|3d print|additive|"
+    r"metal|alloy|metallurg|material|seawall|landslide|contractor|cooling|civils",
+    re.I,
+)
+
+
 def to_row(cat: str, spec, item: dict, publish: bool):
     title, source = item["title"], item["source"]
     if source and title.endswith(" - " + source):  # Google News appends " - Publisher"
         title = title[: -len(source) - 3].strip()
     if len(title) < 5 or not item["link"].startswith("http"):
         return None
+    if not RELEVANT.search(f"{title} {item['summary']}"):
+        return None
     summary = item["summary"]
     if summary.startswith(title) or len(summary) < 40:  # Google News descriptions are just the headline
         summary = ""
     summary = (summary[:297] + "…") if len(summary) > 300 else summary
     where = f"**Source:** {source}\n\n" if source else ""
-    body = f"{where}{summary}\n\nThis is an automatically collected news item. Use the button below to read the full story."
+    body = f"{where}This is an automatically collected news item. Use the button below to read the full story."
     return {
         "title": title[:200],
         "category": cat,

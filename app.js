@@ -339,7 +339,7 @@ async function pageArticle(id) {
       <span id="t-status" class="muted small"></span>
     </div>
     ${a.is_bot ? `<div class="notice">This is a <b>news summary</b> collected automatically. The full story is on the original website — use the button at the end.</div>` : ""}
-    ${a.summary ? `<p class="lead" id="t-summary" dir="auto">${esc(a.summary)}</p>` : ""}
+    ${a.summary && !(a.body || "").includes(a.summary) ? `<p class="lead" id="t-summary" dir="auto">${esc(a.summary)}</p>` : ""}
     <div class="prose" id="t-body" dir="auto">${md(a.body)}</div>
     ${renderMedia(a.media)}
     ${src ? `<p><a class="btn" href="${esc(src)}" target="_blank" rel="noopener">Read the full story at the source ↗</a></p>` : ""}
