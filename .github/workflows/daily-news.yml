@@ -1,4 +1,4 @@
-name: Daily engineering news bot
+name: Daily engineering research bot
 
 on:
   schedule:
@@ -21,12 +21,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-node@v4
         with:
-          python-version: "3.12"
+          node-version: "20"
 
-      - name: Fetch news and post to the site
-        run: python bot/fetch_news.py
+      - name: Fetch research and news, post to the site
+        run: node bot/fetch_news.mjs
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}

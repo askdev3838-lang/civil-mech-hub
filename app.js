@@ -107,27 +107,39 @@ function renderNav() {
   document.body.classList.toggle("admin-mode", adminArea);
   document.getElementById("site-name").textContent = adminArea ? `${CONFIG.SITE_NAME} · Admin` : CONFIG.SITE_NAME;
   document.querySelector(".brand").setAttribute("href", adminArea ? "#/admin" : "#/");
+  const gs = document.querySelector("#global-search input");
+  gs.placeholder = adminArea ? "Search all articles (admin)" : "Search";
 
+  const pen = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path fill="currentColor" d="M14 4a.5.5 0 0 0 0-1zm7 6a.5.5 0 0 0-1 0zm-7-7H4v1h10zM3 4v16h1V4zm1 17h16v-1H4zm17-1V10h-1v10zm-1 1a1 1 0 0 0 1-1h-1zM3 20a1 1 0 0 0 1 1v-1zM4 3a1 1 0 0 0-1 1h1z"/><path stroke="currentColor" d="m17.5 4.5-8.458 8.458a.25.25 0 0 0-.06.098l-.824 2.47a.25.25 0 0 0 .316.316l2.47-.823a.25.25 0 0 0 .098-.06L19.5 6.5m-2-2 2.323-2.323a.25.25 0 0 1 .354 0l1.646 1.646a.25.25 0 0 1 0 .354L19.5 6.5m-2-2 2 2"/></svg>`;
   if (!state.session) {
-    nav.innerHTML = `<a href="#/login">Sign in</a><a class="btn small" href="#/register">Join</a>`;
+    nav.innerHTML = `<a href="#/register" class="write hide-sm">${pen} Write</a><a href="#/login">Sign in</a><a class="btn small" href="#/register">Get started</a>`;
     return;
   }
   const here = location.hash.replace(/^#/, "").split("?")[0] || "/";
-  const a = (href, label) => `<a href="#${href}" class="${here === href ? "current" : ""}">${label}</a>`;
+  const a = (href, label, cls = "") => `<a href="#${href}" class="${cls} ${here === href ? "current" : ""}">${label}</a>`;
   nav.innerHTML = adminArea
     ? `${a("/admin", "Dashboard")}${a("/admin/review", "Review")}${a("/admin/articles", "Articles")}
        ${a("/admin/comments", "Comments")}${a("/admin/users", "Users")}
        <a href="#/" class="btn small ghost">View site</a>
        <button class="linkish" id="logout" type="button">Sign out</button>`
-    : `${a("/", "Home")}${a("/write", "Write")}${a("/mine", "My articles")}
-       ${isAdmin() ? `<a href="#/admin" class="btn small">Admin panel</a>` : ""}
-       <button class="linkish" id="logout" type="button">Sign out</button>`;
+    : `${a("/write", `${pen} Write`, "write")}${a("/mine", "My articles", "hide-sm")}
+       ${isAdmin() ? `<a href="#/admin" class="btn small brand">Admin panel</a>` : ""}
+       <button class="linkish hide-sm" id="logout" type="button">Sign out</button>
+       <a href="#/mine" class="avatar" title="${esc(state.me?.full_name || "")}">${esc(initials(state.me?.full_name))}</a>`;
   document.getElementById("logout").onclick = async () => {
     await sb.auth.signOut();
     await refreshMe();
     location.hash = "#/";
   };
 }
+
+// One search box in the header for everyone: readers search the site, the admin searches all articles.
+document.getElementById("global-search").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const q = new FormData(e.target).get("q").trim();
+  const params = new URLSearchParams(q ? { q } : {});
+  location.hash = isAdmin() && inAdminArea() ? `#/admin/articles?${params}` : `#/${q ? "?" + params : ""}`;
+});
 
 // ------------------------------------------------------------------ universities (for registration)
 let uniCache = null;
@@ -207,26 +219,83 @@ async function deleteArticle(id) {
   return true;
 }
 
+// ------------------------------------------------------------------ article helpers
+// Where an item comes from, worked out from its link (collected items) or its author (member articles).
+const SOURCE_NAMES = [
+  [/mdpi\.com/, "MDPI open-access journals", "research"],
+  [/sciencedaily\.com/, "ScienceDaily", "rnd"],
+  [/techxplore\.com/, "Tech Xplore", "rnd"],
+  [/news\.mit\.edu/, "MIT News", "rnd"],
+  [/ethz\.ch/, "ETH Zürich", "rnd"],
+  [/nist\.gov/, "NIST", "rnd"],
+  [/ipwatchdog\.com/, "IPWatchdog", "patent"],
+];
+function sourceInfo(a) {
+  if (!a.is_bot) return { name: a.author?.full_name || "Member", kind: "member", label: "Article" };
+  const url = a.source_url || "";
+  for (const [re, name, kind] of SOURCE_NAMES) if (re.test(url)) return { name, kind, label: kindLabel(kind) };
+  const patent = /patent/i.test(a.title || "");
+  // Body of other collected items ends with "*Source: Name. …*"
+  const m = (a.body || "").match(/\*Source: ([^.*]+)\./) || (a.body || "").match(/\*\*Source:\*\* ([^\n]+)/);
+  return { name: m ? m[1] : "Engineering press", kind: patent ? "patent" : "rnd", label: kindLabel(patent ? "patent" : "rnd") };
+}
+const kindLabel = (k) => ({ research: "Research paper", rnd: "R&D news", patent: "Patent & invention", member: "Article" })[k];
+const initials = (name) => (name || "?").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
+const readMins = (a) => Math.max(1, Math.round(((a.body || "") + " " + (a.summary || "")).split(/\s+/).length / 230));
+// Safe text for a PostgREST or() filter
+const cleanQ = (q) => q.replace(/[%_,()*\\"]/g, " ").trim();
+
+// Articles shown in part to visitors who aren't signed in (like Medium)
+const PREVIEW_SHARE = 0.4;
+function previewOf(body) {
+  body = body || "";
+  if (body.length < 700) return { text: body, cut: false };
+  const target = body.length * PREVIEW_SHARE;
+  const out = [];
+  let len = 0;
+  for (const b of body.split(/\n{2,}/)) {
+    if (len + b.length <= target) { out.push(b); len += b.length; continue; }
+    // Take whole sentences of this paragraph until the preview is long enough
+    let part = "";
+    for (const s of b.match(/[^.!?।。]+[.!?।。]+["”’)]?\s*|.+$/g) || [b]) {
+      if (len + part.length >= target && part) break;
+      part += s;
+    }
+    if (part.trim() && part.length < b.length) out.push(part.trim() + " …");
+    else if (part.trim()) out.push(part);
+    break;
+  }
+  const text = out.join("\n\n");
+  return text.length < body.length - 20 ? { text, cut: true } : { text: body, cut: false };
+}
+
 // ------------------------------------------------------------------ pages
 function articleCard(a) {
-  const by = a.is_bot ? "Engineering news · summary with link to source" : `By ${a.author?.full_name || "a member"}`;
+  const s = sourceInfo(a);
   return `<article class="card">
-    <div class="meta">
+    <div class="who">
+      <span class="avatar sm ${a.is_bot ? "src" : ""}">${esc(initials(s.name))}</span>
+      <span>${esc(s.name)}</span>
+      ${!a.is_bot && a.author?.college ? `<span class="muted">· ${esc(a.author.college)}</span>` : ""}
+    </div>
+    <h2 dir="auto"><a href="#/article/${a.id}">${esc(a.title)}</a></h2>
+    ${a.summary ? `<p dir="auto">${esc(a.summary)}</p>` : ""}
+    <div class="foot">
+      <span class="kindtag ${s.kind}">${s.label}</span>
       <span class="tag ${a.category}">${catLabel(a.category)}</span>
       ${a.specialization ? `<a class="spec" href="#/?cat=${a.category}&spec=${encodeURIComponent(a.specialization)}">${esc(a.specialization)}</a>` : ""}
-      ${a.is_bot ? `<span class="tag news">News</span>` : ""}
       <span>${fmtDate(a.published_at)}</span>
+      <span>${readMins(a)} min read</span>
+      ${isAdmin() ? `<button class="linkish admin-del" data-del-card="${a.id}" title="Admin: delete this article">Delete</button>` : ""}
     </div>
-    <h2><a href="#/article/${a.id}">${esc(a.title)}</a></h2>
-    ${a.summary ? `<p>${esc(a.summary)}</p>` : ""}
-    <div class="by">${esc(by)}${!a.is_bot && a.author?.college ? ` · ${esc(a.author.college)}` : ""}</div>
   </article>`;
 }
 
 async function pageHome() {
   const p = qs();
-  const f = { cat: p.get("cat") || "", spec: p.get("spec") || "", news: p.get("news") || "", q: p.get("q") || "" };
+  const f = { cat: p.get("cat") || "", spec: p.get("spec") || "", kind: p.get("kind") || "", q: p.get("q") || "" };
   if (!SPECIALIZATIONS[f.cat]) { f.cat = ""; f.spec = ""; }
+  if (!["research", "rnd", "patent", "member"].includes(f.kind)) f.kind = "";
   const page = Math.max(0, parseInt(p.get("page") || "0", 10) || 0);
   const link = (o) => {
     const n = new URLSearchParams();
@@ -235,68 +304,106 @@ async function pageHome() {
     return "#/" + (s ? "?" + s : "");
   };
   const tab = (label, o, active) => `<a class="tab ${active ? "active" : ""}" href="${link({ ...o, page: "" })}">${label}</a>`;
+  const gsInput = document.querySelector("#global-search input");
+  if (gsInput) gsInput.value = f.q;
 
-  view(`
-    <section class="hero">
-      <h1>${state.me ? `Welcome back, ${esc(state.me.full_name.split(" ")[0])}` : esc(CONFIG.SITE_NAME)}</h1>
-      <p>${esc(CONFIG.TAGLINE)}</p>
+  const hero = state.session || f.q || f.cat || f.kind || page ? "" : `
+    <section class="hero"><div class="hero-in">
+      <h1>Engineering<br>research &amp; ideas</h1>
+      <p>A place to read, write and discuss civil and mechanical engineering, from new research to hands-on know-how.</p>
+      <a class="btn big" href="#/register">Start reading free</a>
       <ol class="steps">
-        <li><b>Read</b> articles and daily news. Filter by Civil, Mechanical and specialization.</li>
-        <li><b>${state.session ? "Write" : "Join free"}</b> and share what you know, in any language.</li>
-        <li><b>Review</b>: an editor checks every article before it goes live.</li>
-        <li><b>Discuss</b>: comment and ask questions under any article.</li>
+        <li>Read research, R&amp;D news and member articles</li>
+        <li>Join free and write in any language</li>
+        <li>Editors review member articles before they go live</li>
+        <li>Comment and ask questions</li>
       </ol>
-      ${state.session ? `<a class="btn" href="#/write">Write an article</a> <a class="btn ghost" href="#/mine">My articles</a>` : `<a class="btn" href="#/register">Join free and write</a> <a class="btn ghost" href="#/login">Sign in</a>`}
-    </section>
-    <div class="toolbar">
-      <div class="tabs">
-        ${tab("All", { cat: "", spec: "" }, !f.cat)}
-        ${tab("Civil", { cat: "civil", spec: "" }, f.cat === "civil")}
-        ${tab("Mechanical", { cat: "mechanical", spec: "" }, f.cat === "mechanical")}
-        <span class="sep"></span>
-        ${tab("News only", { news: f.news ? "" : "1" }, !!f.news)}
-      </div>
-      <div class="filters">
-        ${f.cat ? `<select id="spec" aria-label="Specialization">
+    </div></section>`;
+
+  const chips = (cat) => SPECIALIZATIONS[cat]
+    .map((s) => `<a class="spec" href="#/?cat=${cat}&spec=${encodeURIComponent(s)}">${esc(s.replace(" Engineering", ""))}</a>`).join("");
+
+  view(`${hero}
+    <div class="home">
+      <div class="feed">
+        <div class="tabs">
+          ${tab("All", { cat: "", spec: "" }, !f.cat)}
+          ${tab("Civil", { cat: "civil", spec: "" }, f.cat === "civil")}
+          ${tab("Mechanical", { cat: "mechanical", spec: "" }, f.cat === "mechanical")}
+          <span class="sep"></span>
+          ${tab("Research papers", { kind: f.kind === "research" ? "" : "research" }, f.kind === "research")}
+          ${tab("R&amp;D news", { kind: f.kind === "rnd" ? "" : "rnd" }, f.kind === "rnd")}
+          ${tab("Patents", { kind: f.kind === "patent" ? "" : "patent" }, f.kind === "patent")}
+          ${tab("Member articles", { kind: f.kind === "member" ? "" : "member" }, f.kind === "member")}
+        </div>
+        ${f.cat ? `<div class="filters"><select id="spec" aria-label="Specialization">
             <option value="">All ${catLabel(f.cat).toLowerCase()} specializations</option>
             ${SPECIALIZATIONS[f.cat].map((s) => `<option ${s === f.spec ? "selected" : ""}>${esc(s)}</option>`).join("")}
-          </select>` : ""}
-        <form id="search" class="search"><input name="q" value="${esc(f.q)}" placeholder="Search titles…" aria-label="Search titles"></form>
+          </select></div>` : ""}
+        ${f.q ? `<p class="searching">Results for <b>${esc(f.q)}</b> · <a href="${link({ q: "", page: "" })}">clear search</a></p>` : ""}
+        <div id="list" class="list"><p class="muted">Loading…</p></div>
+        <div id="pager" class="pager"></div>
       </div>
-    </div>
-    <div id="list" class="list"><p class="muted">Loading…</p></div>
-    <div id="pager" class="pager"></div>`);
+      <aside class="side">
+        <section>
+          <h4>Civil specializations</h4>
+          <div class="chips">${chips("civil")}</div>
+        </section>
+        <section>
+          <h4>Mechanical specializations</h4>
+          <div class="chips">${chips("mechanical")}</div>
+        </section>
+        <section class="sources-sec">
+          <h4>Research sources we follow</h4>
+          <ul class="sources">
+            <li><span class="avatar sm src">MD</span><a href="https://www.mdpi.com/about/openaccess" target="_blank" rel="noopener">MDPI open-access journals</a></li>
+            <li><span class="avatar sm src">MI</span><a href="https://news.mit.edu/" target="_blank" rel="noopener">MIT News</a></li>
+            <li><span class="avatar sm src">ET</span><a href="https://ethz.ch/en/news-and-events/eth-news.html" target="_blank" rel="noopener">ETH Zürich</a></li>
+            <li><span class="avatar sm src">SD</span><a href="https://www.sciencedaily.com/news/matter_energy/engineering/" target="_blank" rel="noopener">ScienceDaily</a></li>
+            <li><span class="avatar sm src">TX</span><a href="https://techxplore.com/" target="_blank" rel="noopener">Tech Xplore</a></li>
+            <li><span class="avatar sm src">NI</span><a href="https://www.nist.gov/news-events/news" target="_blank" rel="noopener">NIST</a></li>
+            <li><span class="avatar sm src">IP</span><a href="https://ipwatchdog.com/" target="_blank" rel="noopener">IPWatchdog (patents)</a></li>
+          </ul>
+        </section>
+        <p class="fine">Research abstracts are republished under their open licences. News items link to the original story.</p>
+      </aside>
+    </div>`);
 
-  document.getElementById("search").addEventListener("submit", (e) => {
-    e.preventDefault();
-    location.hash = link({ q: new FormData(e.target).get("q").trim(), page: "" });
-  });
   document.getElementById("spec")?.addEventListener("change", (e) => {
     location.hash = link({ spec: e.target.value, page: "" });
   });
 
   let query = sb
     .from("articles")
-    .select("id,title,summary,category,specialization,is_bot,published_at,author:profiles(full_name,college)", { count: "exact" })
+    .select("id,title,summary,body,category,specialization,is_bot,source_url,published_at,author:profiles(full_name,college)", { count: "exact" })
     .eq("status", "approved")
     .order("published_at", { ascending: false })
     .range(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE - 1);
   if (f.cat) query = query.eq("category", f.cat);
   if (f.spec) query = query.eq("specialization", f.spec);
-  if (f.news) query = query.eq("is_bot", true);
-  if (f.q) query = query.ilike("title", `%${f.q.replace(/[%_,()]/g, " ")}%`);
+  if (f.kind === "member") query = query.eq("is_bot", false);
+  if (f.kind === "research") query = query.eq("is_bot", true).ilike("source_url", "%mdpi.com%");
+  if (f.kind === "patent") query = query.eq("is_bot", true).or("title.ilike.%patent%,source_url.ilike.%ipwatchdog%");
+  if (f.kind === "rnd") query = query.eq("is_bot", true).not("source_url", "ilike", "%mdpi.com%").not("title", "ilike", "%patent%");
+  const q = cleanQ(f.q);
+  if (q) query = query.or(`title.ilike.%${q}%,summary.ilike.%${q}%,specialization.ilike.%${q}%`);
 
   const { data, count, error } = await query;
   if (error) throw error;
-  document.getElementById("list").innerHTML = data.length
+  const list = document.getElementById("list");
+  list.innerHTML = data.length
     ? data.map(articleCard).join("")
-    : `<div class="empty"><p>No articles here yet.</p><p class="small">Try another category or specialization${f.q ? ", or clear the search" : ""}.</p></div>`;
+    : `<div class="empty"><p>Nothing found.</p><p class="small">Try another specialization or tab${f.q ? ", or a different search" : ""}.</p></div>`;
+  list.addEventListener("click", async (e) => {
+    const id = e.target.dataset.delCard;
+    if (id && (await deleteArticle(id))) pageHome();
+  });
 
   const pages = Math.ceil((count || 0) / PAGE_SIZE);
   if (pages > 1) {
     document.getElementById("pager").innerHTML = `
       ${page > 0 ? `<a class="btn ghost" href="${link({ page: String(page - 1) })}">← Newer</a>` : "<span></span>"}
-      <span class="muted">Page ${page + 1} of ${pages}</span>
+      <span class="muted small">Page ${page + 1} of ${pages}</span>
       ${page < pages - 1 ? `<a class="btn ghost" href="${link({ page: String(page + 1) })}">Older →</a>` : "<span></span>"}`;
   }
 }
@@ -312,37 +419,52 @@ async function pageArticle(id) {
   if (!a) return view(`<div class="empty"><p>This article doesn't exist or hasn't been published yet.</p></div>`);
 
   const mine = state.me && a.author_id === state.me.id;
-  const author = a.is_bot
-    ? "News bot · automatically collected"
+  const s = sourceInfo(a);
+  const sub = a.is_bot
+    ? `${s.label}${a.specialization ? ` · ${esc(a.specialization)}` : ""}`
     : a.author
-      ? `${esc(a.author.full_name)}${a.author.college_verified ? ` <span class="badge" title="College verified by admin">✓ verified</span>` : ""}
-         · ${esc(a.author.specialization || a.author.stream)}, ${esc(a.author.college)} (${a.author.year_of_passing})`
+      ? `${esc(a.author.specialization || a.author.stream)} · ${esc(a.author.college)} (${a.author.year_of_passing})`
       : "Former member";
   const src = a.source_url && safeUrl(a.source_url);
+
+  // Visitors who aren't signed in see the first part of longer articles
+  const gated = !state.session && a.status === "approved";
+  const pv = gated ? previewOf(a.body || "") : { text: a.body || "", cut: false };
+  a._shown = pv.text;
 
   view(`<article class="read">
     ${a.status === "pending" ? `<div class="notice">⏳ <b>Waiting for review.</b> Only you and the editors can see this page until it's approved.</div>` : ""}
     ${a.status === "rejected" ? `<div class="notice rejected"><b>Not published.</b>${a.review_note ? ` Reason: ${esc(a.review_note)}.` : ""} Edit the article and submit it again.</div>` : ""}
     <div class="meta">
+      <span class="kindtag ${s.kind}">${s.label}</span>
       <span class="tag ${a.category}">${catLabel(a.category)}</span>
       ${a.specialization ? `<a class="spec" href="#/?cat=${a.category}&spec=${encodeURIComponent(a.specialization)}">${esc(a.specialization)}</a>` : ""}
-      ${a.is_bot ? `<span class="tag news">News</span>` : ""}
-      <span>${fmtDate(a.published_at || a.created_at)}</span>
     </div>
     <h1 id="t-title" dir="auto">${esc(a.title)}</h1>
-    <div class="by">${author}</div>
+    ${a.summary && !(a.body || "").includes(a.summary) ? `<p class="lead" id="t-summary" dir="auto">${esc(a.summary)}</p>` : ""}
+    <div class="byline">
+      <span class="avatar ${a.is_bot ? "src" : ""}">${esc(initials(s.name))}</span>
+      <div>
+        <div class="name">${esc(s.name)}${!a.is_bot && a.author?.college_verified ? ` <span class="badge" title="College verified by the editors">✓ verified</span>` : ""}</div>
+        <div class="sub">${sub} · ${readMins(a)} min read · ${fmtDate(a.published_at || a.created_at)}</div>
+      </div>
+    </div>
     <div class="translate-bar">
       <span>🌐 Read in</span>
       <select id="t-lang" aria-label="Language to read in">${LANGUAGES.map(([c, n]) => `<option value="${c}" ${c === preferredLang() ? "selected" : ""}>${n}</option>`).join("")}</select>
-      <button class="btn small" id="t-go" type="button">Translate</button>
+      <button class="btn small ghost" id="t-go" type="button">Translate</button>
       <button class="btn small ghost" id="t-orig" type="button" hidden>Show original</button>
-      <span id="t-status" class="muted small"></span>
+      <span id="t-status" class="small"></span>
     </div>
-    ${a.is_bot ? `<div class="notice">This is a <b>news summary</b> collected automatically. The full story is on the original website — use the button at the end.</div>` : ""}
-    ${a.summary && !(a.body || "").includes(a.summary) ? `<p class="lead" id="t-summary" dir="auto">${esc(a.summary)}</p>` : ""}
-    <div class="prose" id="t-body" dir="auto">${md(a.body)}</div>
-    ${renderMedia(a.media)}
-    ${src ? `<p><a class="btn" href="${esc(src)}" target="_blank" rel="noopener">Read the full story at the source ↗</a></p>` : ""}
+    <div class="prose" id="t-body" dir="auto">${md(pv.text)}</div>
+    ${pv.cut ? `<div class="gate-fade"></div>
+      <div class="gate-box">
+        <h3>Keep reading for free</h3>
+        <p>Join CoreEngineers to read the full article, comment and translate it into your language.</p>
+        <a class="btn big" href="#/register">Join free</a> <a class="btn big ghost" href="#/login">Sign in</a>
+      </div>` : renderMedia(a.media)}
+    ${src && !pv.cut ? `<div class="source-box"><span>${a.is_bot ? `From <b>${esc(s.name)}</b>` : "Reference"}</span>
+      <a class="btn small" href="${esc(src)}" target="_blank" rel="noopener">${s.kind === "research" ? "Read the full paper" : "Read the full story"} ↗</a></div>` : ""}
     <div class="actions">
       ${mine && !a.is_bot ? `<a class="btn ghost" href="#/edit/${a.id}">Edit</a>` : ""}
       ${isAdmin() && a.status !== "approved" ? `<button class="btn" data-act="approved">Approve &amp; publish</button>` : ""}
@@ -357,7 +479,7 @@ async function pageArticle(id) {
   app.querySelectorAll("[data-act]").forEach((b) =>
     b.addEventListener("click", async () => {
       const act = b.dataset.act;
-      if (act === "delete") { if (await deleteArticle(a.id)) location.hash = isAdmin() ? "#/admin/review" : "#/mine"; }
+      if (act === "delete") { if (await deleteArticle(a.id)) location.hash = isAdmin() ? "#/admin/articles" : "#/mine"; }
       else if (await setStatus(a.id, act)) pageArticle(a.id);
     })
   );
@@ -447,7 +569,7 @@ function setupTranslate(a) {
       const tr = await makeTranslator(`${a.title}. ${a.summary || ""} ${(a.body || "").slice(0, 300)}`, target);
       title.textContent = await translateText(a.title, target, tr);
       if (summary) summary.textContent = await translateText(a.summary, target, tr);
-      body.innerHTML = md(await translateText(a.body, target, tr));
+      body.innerHTML = md(await translateText(a._shown, target, tr));
       status.textContent = "Machine translation — may not be exact.";
       orig.hidden = false;
     } catch (e) {
@@ -460,7 +582,7 @@ function setupTranslate(a) {
   orig.addEventListener("click", () => {
     title.textContent = a.title;
     if (summary) summary.textContent = a.summary;
-    body.innerHTML = md(a.body);
+    body.innerHTML = md(a._shown);
     status.textContent = "";
     orig.hidden = true;
   });
@@ -892,7 +1014,7 @@ async function pageAdminDashboard() {
   document.getElementById("stats").innerHTML =
     stat(pending, "Pending review", "#/admin/review", true) +
     stat(members, "Member articles", "#/admin/articles?status=approved&src=members") +
-    stat(news, "News items", "#/admin/articles?status=approved&src=news") +
+    stat(news, "Collected items", "#/admin/articles?status=approved&src=collected") +
     stat(rejected, "Rejected", "#/admin/articles?status=rejected") +
     stat(users, "Registered users", "#/admin/users") +
     stat(comments, "Comments this week", "#/admin/comments");
@@ -912,49 +1034,94 @@ async function pageAdminReview() {
 async function pageAdminArticles() {
   if (!adminGate()) return;
   const p = qs();
-  const status = ["approved", "rejected"].includes(p.get("status")) ? p.get("status") : "approved";
-  const src = ["members", "news"].includes(p.get("src")) ? p.get("src") : "";
-  const link = (o) => "#/admin/articles?" + new URLSearchParams(Object.entries({ status, src, ...o }).filter(([, v]) => v));
+  const status = ["approved", "rejected", "pending"].includes(p.get("status")) ? p.get("status") : "approved";
+  const src = ["members", "collected"].includes(p.get("src")) ? p.get("src") : "";
+  const q = p.get("q") || "";
+  const link = (o) => "#/admin/articles?" + new URLSearchParams(Object.entries({ status, src, q, ...o }).filter(([, v]) => v));
   const t = (label, o, on) => `<a class="tab ${on ? "active" : ""}" href="${link(o)}">${label}</a>`;
+  const gs = document.querySelector("#global-search input");
+  if (gs) gs.value = q;
   view(`<div class="admin-head"><h1>Articles</h1></div>
     <div class="tabs">
-      ${t("Published", { status: "approved" }, status === "approved")}${t("Rejected / unpublished", { status: "rejected" }, status === "rejected")}
+      ${t("Published", { status: "approved" }, status === "approved")}${t("Pending", { status: "pending" }, status === "pending")}${t("Rejected / unpublished", { status: "rejected" }, status === "rejected")}
       <span class="sep"></span>
-      ${t("All sources", { src: "" }, !src)}${t("Members", { src: "members" }, src === "members")}${t("News bot", { src: "news" }, src === "news")}
+      ${t("All sources", { src: "" }, !src)}${t("Member articles", { src: "members" }, src === "members")}${t("Collected (research, R&amp;D, patents)", { src: "collected" }, src === "collected")}
     </div>
     <div id="admin-body"><p class="muted">Loading…</p></div>`);
-  await adminArticleList(document.getElementById("admin-body"), { status, src, limit: 200 }, pageAdminArticles);
+  await adminArticleList(document.getElementById("admin-body"), { status, src, q, limit: 300, bulk: true }, pageAdminArticles);
 }
 
-async function adminArticleList(box, { status, src = "", limit }, reload) {
-  let q = sb
+async function adminArticleList(box, { status, src = "", q = "", limit, bulk = false }, reload) {
+  let query = sb
     .from("articles")
-    .select("id,title,summary,category,specialization,status,is_bot,created_at,author:profiles(full_name,college,college_verified)")
+    .select("id,title,category,specialization,status,is_bot,source_url,created_at,author:profiles(full_name,college,college_verified)", { count: "exact" })
     .eq("status", status)
     .order("created_at", { ascending: status === "pending" })
     .limit(limit);
-  if (src === "members") q = q.eq("is_bot", false);
-  if (src === "news") q = q.eq("is_bot", true);
-  const { data, error } = await q;
+  if (src === "members") query = query.eq("is_bot", false);
+  if (src === "collected") query = query.eq("is_bot", true);
+  const cq = cleanQ(q);
+  if (cq) query = query.or(`title.ilike.%${cq}%,summary.ilike.%${cq}%,specialization.ilike.%${cq}%`);
+  const { data, count, error } = await query;
   if (error) throw error;
-  if (!data.length) { box.innerHTML = `<div class="empty small"><p>Nothing here.</p></div>`; return; }
-  box.innerHTML = `<div class="table">${data
-    .map((a) => `<div class="tr">
-      <div class="grow">
-        <a href="#/article/${a.id}"><b>${esc(a.title)}</b></a>
-        <div class="muted small">${catLabel(a.category)}${a.specialization ? ` · ${esc(a.specialization)}` : ""}
-          · ${a.is_bot ? "News bot" : esc(a.author?.full_name || "—")}${a.author?.college_verified ? " ✓" : ""} · ${fmtDate(a.created_at)}</div>
-      </div>
-      ${a.status !== "approved" ? `<button class="btn small" data-act="approved" data-id="${a.id}">Approve</button>` : ""}
-      ${a.status !== "rejected" ? `<button class="btn ghost small" data-act="rejected" data-id="${a.id}">${a.status === "approved" ? "Unpublish" : "Reject"}</button>` : ""}
-      <button class="btn danger small" data-act="delete" data-id="${a.id}">Delete</button>
-    </div>`)
-    .join("")}</div>`;
+
+  const bar = bulk ? `<div class="bulkbar">
+      <form class="search-inline" id="admin-search"><input name="q" type="search" value="${esc(q)}" placeholder="Search title, summary or specialization…"></form>
+      <label class="small"><input type="checkbox" id="sel-all"> Select all</label>
+      <button class="btn danger small" id="del-selected" disabled>Delete selected</button>
+      <span class="muted small">${count ?? data.length} article${count === 1 ? "" : "s"}${count > data.length ? ` (showing ${data.length})` : ""}</span>
+    </div>` : "";
+  if (!data.length) {
+    box.innerHTML = bar + `<div class="empty small"><p>Nothing here${q ? " for this search" : ""}.</p></div>`;
+  } else {
+    box.innerHTML = bar + `<div class="table">${data
+      .map((a) => {
+        const s = sourceInfo(a);
+        return `<div class="tr">
+        ${bulk ? `<input type="checkbox" class="sel" value="${a.id}" aria-label="Select">` : ""}
+        <div class="grow">
+          <a href="#/article/${a.id}"><b>${esc(a.title)}</b></a>
+          <div class="muted small"><span class="kindtag ${s.kind}">${s.label}</span> ${catLabel(a.category)}${a.specialization ? ` · ${esc(a.specialization)}` : ""}
+            · ${esc(s.name)}${a.author?.college_verified ? " ✓" : ""} · ${fmtDate(a.created_at)}</div>
+        </div>
+        ${a.status !== "approved" ? `<button class="btn small" data-act="approved" data-id="${a.id}">Approve</button>` : ""}
+        ${a.status !== "rejected" ? `<button class="btn ghost small" data-act="rejected" data-id="${a.id}">${a.status === "approved" ? "Unpublish" : "Reject"}</button>` : ""}
+        <button class="btn danger small" data-act="delete" data-id="${a.id}">Delete</button>
+      </div>`;
+      })
+      .join("")}</div>`;
+  }
+
   box.addEventListener("click", async (e) => {
     const { act, id } = e.target.dataset;
     if (!act) return;
     const ok = act === "delete" ? await deleteArticle(id) : await setStatus(id, act);
     if (ok) reload();
+  });
+  if (!bulk) return;
+  document.getElementById("admin-search").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const nq = new FormData(e.target).get("q").trim();
+    location.hash = "#/admin/articles?" + new URLSearchParams(Object.entries({ status, src, q: nq }).filter(([, v]) => v));
+  });
+  const delBtn = document.getElementById("del-selected");
+  const sels = () => [...box.querySelectorAll(".sel:checked")].map((c) => c.value);
+  const refresh = () => { const n = sels().length; delBtn.disabled = !n; delBtn.textContent = n ? `Delete selected (${n})` : "Delete selected"; };
+  box.addEventListener("change", (e) => {
+    if (e.target.id === "sel-all") box.querySelectorAll(".sel").forEach((c) => (c.checked = e.target.checked));
+    refresh();
+  });
+  delBtn.addEventListener("click", async () => {
+    const ids = sels();
+    if (!ids.length || !confirm(`Delete ${ids.length} article${ids.length > 1 ? "s" : ""} permanently?`)) return;
+    delBtn.disabled = true;
+    const { data: rows } = await sb.from("articles").select("media").in("id", ids);
+    const { error: err } = await sb.from("articles").delete().in("id", ids);
+    if (err) { toast(err.message, "error"); delBtn.disabled = false; return; }
+    const paths = (rows || []).flatMap((r) => (r.media || []).map((m) => m.path)).filter(Boolean);
+    if (paths.length) await sb.storage.from("media").remove(paths);
+    toast(`Deleted ${ids.length} article${ids.length > 1 ? "s" : ""}`);
+    reload();
   });
 }
 

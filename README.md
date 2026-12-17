@@ -9,7 +9,8 @@ such as structural, geotechnical, transportation, thermal, manufacturing and mor
 - Articles in Civil or Mechanical, tagged by specialization, with images, PDFs, drawings, audio, video and links
 - Comments on published articles
 - Reviewed publishing: new and edited articles wait for approval
-- Daily engineering news, one feed per specialization (headline, short summary and a link to the original)
+- Daily research feed from around the world: open-access papers (MDPI), university and lab R&D news (MIT, ETH Zürich, ScienceDaily, Tech Xplore, NIST) and patent news, sorted by specialization
+- Reading layout inspired by Medium, a search bar for everyone, and one-click translation into 24 languages
 - A separate admin area: dashboard, review queue, articles, comments and users
 
 Built with plain HTML/JS on GitHub Pages and Supabase.
