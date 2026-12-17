@@ -4,6 +4,13 @@ on:
   schedule:
     - cron: "30 1 * * *"   # every day at 01:30 UTC (07:00 IST)
   workflow_dispatch:        # lets you run it manually from the Actions tab
+    inputs:
+      max_age_days:
+        description: "How many days back to look (use 30 once to fill the site)"
+        default: "3"
+      max_per_topic:
+        description: "Items per specialization"
+        default: "2"
 
 permissions:
   contents: write           # only used for the weekly keep-alive commit below
@@ -24,6 +31,8 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
           BOT_AUTO_PUBLISH: "true"   # set to "false" to approve bot posts yourself
+          BOT_MAX_AGE_DAYS: ${{ github.event.inputs.max_age_days || '3' }}
+          BOT_MAX_PER_TOPIC: ${{ github.event.inputs.max_per_topic || '2' }}
 
       # GitHub pauses scheduled workflows after 60 days without repository activity.
       # A tiny commit once a week keeps the bot running forever.

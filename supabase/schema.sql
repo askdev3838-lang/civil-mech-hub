@@ -1,6 +1,7 @@
 -- =====================================================================
--- CivilMech Journal — database setup
+-- CoreEngineers — database setup
 -- Run this whole file once in Supabase: Dashboard → SQL Editor → New query
+-- Then run 002_specializations_comments.sql the same way.
 -- =====================================================================
 
 -- ---------- Profiles (one row per registered user) ----------

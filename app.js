@@ -5,7 +5,23 @@ const CONFIG = window.CONFIG;
 const app = document.getElementById("app");
 const MAX_FILE_MB = 50;
 const PAGE_SIZE = 12;
-const STREAMS = ["Civil Engineering", "Mechanical Engineering", "Other Engineering"];
+const STREAMS = ["Civil Engineering", "Mechanical Engineering"];
+const SPECIALIZATIONS = {
+  civil: [
+    "Structural Engineering", "Geotechnical Engineering", "Transportation Engineering", "Environmental Engineering",
+    "Water Resources Engineering", "Construction Management", "Surveying & Geomatics", "Concrete & Building Materials",
+    "Earthquake Engineering", "Coastal & Ocean Engineering", "Urban Planning & Infrastructure",
+  ],
+  mechanical: [
+    "Thermal Engineering", "Design Engineering", "Manufacturing & Production", "Automobile Engineering",
+    "Mechatronics & Robotics", "Fluid Mechanics & Hydraulics", "HVAC & Refrigeration", "Industrial Engineering",
+    "Energy & Power Plants", "CAD / CAM / CAE", "Materials & Metallurgy",
+  ],
+};
+const streamCat = (s) => (s === "Mechanical Engineering" ? "mechanical" : "civil");
+const specOptions = (cat, selected) =>
+  `<option value="">General / not specific</option>` +
+  SPECIALIZATIONS[cat].map((s) => `<option ${s === selected ? "selected" : ""}>${esc(s)}</option>`).join("");
 
 if (!CONFIG || CONFIG.SUPABASE_URL.includes("YOUR-")) {
   app.innerHTML = `<div class="empty"><h2>Setup needed</h2>
@@ -82,17 +98,30 @@ async function refreshMe() {
   renderNav();
 }
 
+// Admin pages get their own header and navigation; everyone else sees the reader site.
+const inAdminArea = () => location.hash.replace(/^#/, "").startsWith("/admin");
+
 function renderNav() {
   const nav = document.getElementById("nav-links");
+  const adminArea = isAdmin() && inAdminArea();
+  document.body.classList.toggle("admin-mode", adminArea);
+  document.getElementById("site-name").textContent = adminArea ? `${CONFIG.SITE_NAME} · Admin` : CONFIG.SITE_NAME;
+  document.querySelector(".brand").setAttribute("href", adminArea ? "#/admin" : "#/");
+
   if (!state.session) {
     nav.innerHTML = `<a href="#/login">Sign in</a><a class="btn small" href="#/register">Join</a>`;
     return;
   }
-  nav.innerHTML = `
-    <a href="#/write">Write</a>
-    <a href="#/mine">My articles</a>
-    ${isAdmin() ? `<a href="#/admin">Admin</a>` : ""}
-    <button class="linkish" id="logout" type="button">Sign out</button>`;
+  const here = location.hash.replace(/^#/, "").split("?")[0] || "/";
+  const a = (href, label) => `<a href="#${href}" class="${here === href ? "current" : ""}">${label}</a>`;
+  nav.innerHTML = adminArea
+    ? `${a("/admin", "Dashboard")}${a("/admin/review", "Review")}${a("/admin/articles", "Articles")}
+       ${a("/admin/comments", "Comments")}${a("/admin/users", "Users")}
+       <a href="#/" class="btn small ghost">View site</a>
+       <button class="linkish" id="logout" type="button">Sign out</button>`
+    : `${a("/", "Home")}${a("/write", "Write")}${a("/mine", "My articles")}
+       ${isAdmin() ? `<a href="#/admin" class="btn small">Admin panel</a>` : ""}
+       <button class="linkish" id="logout" type="button">Sign out</button>`;
   document.getElementById("logout").onclick = async () => {
     await sb.auth.signOut();
     await refreshMe();
@@ -180,10 +209,11 @@ async function deleteArticle(id) {
 
 // ------------------------------------------------------------------ pages
 function articleCard(a) {
-  const by = a.is_bot ? "News bot" : a.author?.full_name || "Member";
+  const by = a.is_bot ? "Engineering news · summary with link to source" : `By ${a.author?.full_name || "a member"}`;
   return `<article class="card">
     <div class="meta">
       <span class="tag ${a.category}">${catLabel(a.category)}</span>
+      ${a.specialization ? `<a class="spec" href="#/?cat=${a.category}&spec=${encodeURIComponent(a.specialization)}">${esc(a.specialization)}</a>` : ""}
       ${a.is_bot ? `<span class="tag news">News</span>` : ""}
       <span>${fmtDate(a.published_at)}</span>
     </div>
@@ -195,7 +225,8 @@ function articleCard(a) {
 
 async function pageHome() {
   const p = qs();
-  const f = { cat: p.get("cat") || "", src: p.get("src") || "", q: p.get("q") || "" };
+  const f = { cat: p.get("cat") || "", spec: p.get("spec") || "", news: p.get("news") || "", q: p.get("q") || "" };
+  if (!SPECIALIZATIONS[f.cat]) { f.cat = ""; f.spec = ""; }
   const page = Math.max(0, parseInt(p.get("page") || "0", 10) || 0);
   const link = (o) => {
     const n = new URLSearchParams();
@@ -207,21 +238,31 @@ async function pageHome() {
 
   view(`
     <section class="hero">
-      <h1>${esc(CONFIG.SITE_NAME)}</h1>
+      <h1>${state.me ? `Welcome back, ${esc(state.me.full_name.split(" ")[0])}` : esc(CONFIG.SITE_NAME)}</h1>
       <p>${esc(CONFIG.TAGLINE)}</p>
-      ${state.session ? `<a class="btn" href="#/write">Write an article</a>` : `<a class="btn" href="#/register">Join and write</a>`}
+      <ol class="steps">
+        <li><b>Read</b> articles and daily news. Filter by Civil, Mechanical and specialization.</li>
+        <li><b>${state.session ? "Write" : "Join free"}</b> and share what you know, in any language.</li>
+        <li><b>Review</b>: an editor checks every article before it goes live.</li>
+        <li><b>Discuss</b>: comment and ask questions under any article.</li>
+      </ol>
+      ${state.session ? `<a class="btn" href="#/write">Write an article</a> <a class="btn ghost" href="#/mine">My articles</a>` : `<a class="btn" href="#/register">Join free and write</a> <a class="btn ghost" href="#/login">Sign in</a>`}
     </section>
     <div class="toolbar">
       <div class="tabs">
-        ${tab("All", { cat: "" }, !f.cat)}
-        ${tab("Civil", { cat: "civil" }, f.cat === "civil")}
-        ${tab("Mechanical", { cat: "mechanical" }, f.cat === "mechanical")}
+        ${tab("All", { cat: "", spec: "" }, !f.cat)}
+        ${tab("Civil", { cat: "civil", spec: "" }, f.cat === "civil")}
+        ${tab("Mechanical", { cat: "mechanical", spec: "" }, f.cat === "mechanical")}
         <span class="sep"></span>
-        ${tab("Everything", { src: "" }, !f.src)}
-        ${tab("Community", { src: "community" }, f.src === "community")}
-        ${tab("News", { src: "news" }, f.src === "news")}
+        ${tab("News only", { news: f.news ? "" : "1" }, !!f.news)}
       </div>
-      <form id="search" class="search"><input name="q" value="${esc(f.q)}" placeholder="Search titles…" aria-label="Search titles"></form>
+      <div class="filters">
+        ${f.cat ? `<select id="spec" aria-label="Specialization">
+            <option value="">All ${catLabel(f.cat).toLowerCase()} specializations</option>
+            ${SPECIALIZATIONS[f.cat].map((s) => `<option ${s === f.spec ? "selected" : ""}>${esc(s)}</option>`).join("")}
+          </select>` : ""}
+        <form id="search" class="search"><input name="q" value="${esc(f.q)}" placeholder="Search titles…" aria-label="Search titles"></form>
+      </div>
     </div>
     <div id="list" class="list"><p class="muted">Loading…</p></div>
     <div id="pager" class="pager"></div>`);
@@ -230,23 +271,26 @@ async function pageHome() {
     e.preventDefault();
     location.hash = link({ q: new FormData(e.target).get("q").trim(), page: "" });
   });
+  document.getElementById("spec")?.addEventListener("change", (e) => {
+    location.hash = link({ spec: e.target.value, page: "" });
+  });
 
   let query = sb
     .from("articles")
-    .select("id,title,summary,category,is_bot,published_at,author:profiles(full_name,college)", { count: "exact" })
+    .select("id,title,summary,category,specialization,is_bot,published_at,author:profiles(full_name,college)", { count: "exact" })
     .eq("status", "approved")
     .order("published_at", { ascending: false })
     .range(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE - 1);
   if (f.cat) query = query.eq("category", f.cat);
-  if (f.src === "community") query = query.eq("is_bot", false);
-  if (f.src === "news") query = query.eq("is_bot", true);
+  if (f.spec) query = query.eq("specialization", f.spec);
+  if (f.news) query = query.eq("is_bot", true);
   if (f.q) query = query.ilike("title", `%${f.q.replace(/[%_,()]/g, " ")}%`);
 
   const { data, count, error } = await query;
   if (error) throw error;
   document.getElementById("list").innerHTML = data.length
     ? data.map(articleCard).join("")
-    : `<div class="empty"><p>No articles here yet.</p></div>`;
+    : `<div class="empty"><p>No articles here yet.</p><p class="small">Try another category or specialization${f.q ? ", or clear the search" : ""}.</p></div>`;
 
   const pages = Math.ceil((count || 0) / PAGE_SIZE);
   if (pages > 1) {
@@ -261,7 +305,7 @@ async function pageArticle(id) {
   view(`<p class="muted">Loading…</p>`);
   const { data: a, error } = await sb
     .from("articles")
-    .select("*, author:profiles(full_name,college,stream,year_of_passing,college_verified)")
+    .select("*, author:profiles(full_name,college,stream,specialization,year_of_passing,college_verified)")
     .eq("id", id)
     .maybeSingle();
   if (error) throw error;
@@ -272,21 +316,31 @@ async function pageArticle(id) {
     ? "News bot · automatically collected"
     : a.author
       ? `${esc(a.author.full_name)}${a.author.college_verified ? ` <span class="badge" title="College verified by admin">✓ verified</span>` : ""}
-         · ${esc(a.author.stream)}, ${esc(a.author.college)} (${a.author.year_of_passing})`
+         · ${esc(a.author.specialization || a.author.stream)}, ${esc(a.author.college)} (${a.author.year_of_passing})`
       : "Former member";
   const src = a.source_url && safeUrl(a.source_url);
 
   view(`<article class="read">
-    ${a.status !== "approved" ? `<div class="notice ${a.status}">Status: <b>${a.status}</b>${a.review_note ? ` — ${esc(a.review_note)}` : ""}</div>` : ""}
+    ${a.status === "pending" ? `<div class="notice">⏳ <b>Waiting for review.</b> Only you and the editors can see this page until it's approved.</div>` : ""}
+    ${a.status === "rejected" ? `<div class="notice rejected"><b>Not published.</b>${a.review_note ? ` Reason: ${esc(a.review_note)}.` : ""} Edit the article and submit it again.</div>` : ""}
     <div class="meta">
       <span class="tag ${a.category}">${catLabel(a.category)}</span>
+      ${a.specialization ? `<a class="spec" href="#/?cat=${a.category}&spec=${encodeURIComponent(a.specialization)}">${esc(a.specialization)}</a>` : ""}
       ${a.is_bot ? `<span class="tag news">News</span>` : ""}
       <span>${fmtDate(a.published_at || a.created_at)}</span>
     </div>
-    <h1>${esc(a.title)}</h1>
+    <h1 id="t-title" dir="auto">${esc(a.title)}</h1>
     <div class="by">${author}</div>
-    ${a.summary ? `<p class="lead">${esc(a.summary)}</p>` : ""}
-    <div class="prose">${md(a.body)}</div>
+    <div class="translate-bar">
+      <span>🌐 Read in</span>
+      <select id="t-lang" aria-label="Language to read in">${LANGUAGES.map(([c, n]) => `<option value="${c}" ${c === preferredLang() ? "selected" : ""}>${n}</option>`).join("")}</select>
+      <button class="btn small" id="t-go" type="button">Translate</button>
+      <button class="btn small ghost" id="t-orig" type="button" hidden>Show original</button>
+      <span id="t-status" class="muted small"></span>
+    </div>
+    ${a.is_bot ? `<div class="notice">This is a <b>news summary</b> collected automatically. The full story is on the original website — use the button at the end.</div>` : ""}
+    ${a.summary ? `<p class="lead" id="t-summary" dir="auto">${esc(a.summary)}</p>` : ""}
+    <div class="prose" id="t-body" dir="auto">${md(a.body)}</div>
     ${renderMedia(a.media)}
     ${src ? `<p><a class="btn" href="${esc(src)}" target="_blank" rel="noopener">Read the full story at the source ↗</a></p>` : ""}
     <div class="actions">
@@ -295,15 +349,172 @@ async function pageArticle(id) {
       ${isAdmin() && a.status !== "rejected" ? `<button class="btn ghost" data-act="rejected">${a.status === "approved" ? "Unpublish" : "Reject"}</button>` : ""}
       ${isAdmin() || mine ? `<button class="btn danger" data-act="delete">Delete</button>` : ""}
     </div>
+    ${a.status === "approved" ? `<section class="comments" id="comments"><h3>Comments</h3><div id="comment-list"><p class="muted">Loading…</p></div></section>` : ""}
   </article>`);
+  if (a.status === "approved") loadComments(a.id);
+  setupTranslate(a);
 
   app.querySelectorAll("[data-act]").forEach((b) =>
     b.addEventListener("click", async () => {
       const act = b.dataset.act;
-      if (act === "delete") { if (await deleteArticle(a.id)) location.hash = isAdmin() ? "#/admin" : "#/mine"; }
+      if (act === "delete") { if (await deleteArticle(a.id)) location.hash = isAdmin() ? "#/admin/review" : "#/mine"; }
       else if (await setStatus(a.id, act)) pageArticle(a.id);
     })
   );
+}
+
+// ------------------------------------------------------------------ translation (read in any language)
+// 1) Chrome/Edge built-in on-device Translator API when available (free, private, no limits)
+// 2) otherwise the free MyMemory API (https://mymemory.translated.net), which auto-detects the source language
+const LANGUAGES = [
+  ["en", "English"], ["hi", "हिन्दी Hindi"], ["ta", "தமிழ் Tamil"], ["te", "తెలుగు Telugu"], ["kn", "ಕನ್ನಡ Kannada"],
+  ["ml", "മലയാളം Malayalam"], ["mr", "मराठी Marathi"], ["bn", "বাংলা Bengali"], ["gu", "ગુજરાતી Gujarati"],
+  ["pa", "ਪੰਜਾਬੀ Punjabi"], ["or", "ଓଡ଼ିଆ Odia"], ["ur", "اردو Urdu"], ["ar", "العربية Arabic"], ["fr", "Français"],
+  ["de", "Deutsch"], ["es", "Español"], ["pt", "Português"], ["ru", "Русский"], ["zh", "中文 Chinese"],
+  ["ja", "日本語 Japanese"], ["ko", "한국어 Korean"], ["id", "Bahasa Indonesia"], ["tr", "Türkçe"], ["it", "Italiano"],
+];
+const preferredLang = () => {
+  const saved = localStorage.getItem("readLang");
+  const nav = (navigator.language || "en").slice(0, 2);
+  return saved || (LANGUAGES.some(([c]) => c === nav) ? nav : "en");
+};
+
+async function detectLang(text) {
+  try {
+    if ("LanguageDetector" in self) {
+      const d = await self.LanguageDetector.create();
+      return (await d.detect(text))[0]?.detectedLanguage || null;
+    }
+  } catch { /* fall through */ }
+  return null;
+}
+
+// Split text into pieces of at most `max` characters, on paragraph / sentence boundaries.
+function chunkText(text, max = 450) {
+  const out = [];
+  for (const para of text.split(/(\n+)/)) {
+    if (/^\n+$/.test(para) || para.length <= max) { out.push(para); continue; }
+    let cur = "";
+    for (const s of para.match(/[^.!?।。]+[.!?।。]*\s*/g) || [para]) {
+      if ((cur + s).length > max && cur) { out.push(cur); cur = ""; }
+      if (s.length > max) { for (let i = 0; i < s.length; i += max) out.push(s.slice(i, i + max)); }
+      else cur += s;
+    }
+    if (cur) out.push(cur);
+  }
+  return out;
+}
+
+async function makeTranslator(sample, target) {
+  if ("Translator" in self) {
+    try {
+      const source = await detectLang(sample);
+      if (source === target) return (t) => t;
+      if (source && (await self.Translator.availability({ sourceLanguage: source, targetLanguage: target })) !== "unavailable") {
+        const tr = await self.Translator.create({ sourceLanguage: source, targetLanguage: target });
+        return (t) => tr.translate(t);
+      }
+    } catch { /* fall back to MyMemory */ }
+  }
+  return async (t) => {
+    const r = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(t)}&langpair=Autodetect|${target}`);
+    const j = await r.json();
+    if (j.quotaFinished) throw new Error("Today's free translation limit is used up. Please try again tomorrow.");
+    const out = j.responseData?.translatedText;
+    // Same source and target language, or an error message: keep the original text
+    return j.responseStatus === 200 && out && !/^(PLEASE SELECT|INVALID|MYMEMORY WARNING)/i.test(out) ? out : t;
+  };
+}
+
+async function translateText(text, target, translate) {
+  if (!text || !text.trim()) return text;
+  const parts = chunkText(text);
+  const done = [];
+  for (const p of parts) done.push(p.trim() ? await translate(p) : p); // one at a time: kind to the free service
+  return done.join("");
+}
+
+function setupTranslate(a) {
+  const go = document.getElementById("t-go"), orig = document.getElementById("t-orig");
+  const status = document.getElementById("t-status"), sel = document.getElementById("t-lang");
+  const title = document.getElementById("t-title"), summary = document.getElementById("t-summary"), body = document.getElementById("t-body");
+  go.addEventListener("click", async () => {
+    const target = sel.value;
+    localStorage.setItem("readLang", target);
+    go.disabled = true;
+    status.textContent = "Translating…";
+    try {
+      const tr = await makeTranslator(`${a.title}. ${a.summary || ""} ${(a.body || "").slice(0, 300)}`, target);
+      title.textContent = await translateText(a.title, target, tr);
+      if (summary) summary.textContent = await translateText(a.summary, target, tr);
+      body.innerHTML = md(await translateText(a.body, target, tr));
+      status.textContent = "Machine translation — may not be exact.";
+      orig.hidden = false;
+    } catch (e) {
+      status.textContent = "";
+      toast(e.message || "Translation failed", "error");
+    } finally {
+      go.disabled = false;
+    }
+  });
+  orig.addEventListener("click", () => {
+    title.textContent = a.title;
+    if (summary) summary.textContent = a.summary;
+    body.innerHTML = md(a.body);
+    status.textContent = "";
+    orig.hidden = true;
+  });
+}
+
+// ------------------------------------------------------------------ comments
+async function loadComments(articleId) {
+  const box = document.getElementById("comment-list");
+  if (!box) return;
+  const { data, error } = await sb
+    .from("comments")
+    .select("id,body,created_at,author_id,author:profiles(full_name,college_verified)")
+    .eq("article_id", articleId)
+    .order("created_at", { ascending: true })
+    .limit(500);
+  if (error) { box.innerHTML = `<p class="muted">Comments could not be loaded.</p>`; return; }
+
+  const list = data.length
+    ? data.map((c) => `<div class="comment">
+        <div class="comment-head"><b>${esc(c.author?.full_name || "Former member")}</b>
+          ${c.author?.college_verified ? `<span class="badge">✓ verified</span>` : ""}
+          <span class="muted small">${fmtDate(c.created_at)}</span>
+          ${isAdmin() || c.author_id === state.me?.id ? `<button class="linkish small danger-text" data-del-comment="${c.id}">Delete</button>` : ""}</div>
+        <div class="comment-body" dir="auto">${esc(c.body)}</div>
+      </div>`).join("")
+    : `<p class="muted">No comments yet.</p>`;
+
+  const form = state.session
+    ? `<form id="comment-form" class="form comment-form">
+        <textarea name="body" rows="3" maxlength="2000" required dir="auto" placeholder="Add a comment or question — any language is fine…"></textarea>
+        <div><button class="btn small" type="submit">Post comment</button></div>
+      </form>`
+    : `<p class="muted"><a href="#/login">Sign in</a> or <a href="#/register">join</a> to comment.</p>`;
+
+  box.innerHTML = list + form;
+
+  box.querySelectorAll("[data-del-comment]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      if (!confirm("Delete this comment?")) return;
+      const { error: err } = await sb.from("comments").delete().eq("id", b.dataset.delComment);
+      if (err) return toast(err.message, "error");
+      loadComments(articleId);
+    })
+  );
+  const f = document.getElementById("comment-form");
+  if (f)
+    onSubmit(f, async (d) => {
+      const body = d.body.trim();
+      if (body.length < 2) throw new Error("Comment is too short.");
+      const { error: err } = await sb.from("comments").insert({ article_id: articleId, author_id: state.me.id, body });
+      if (err) throw err;
+      toast("Comment posted");
+      loadComments(articleId);
+    });
 }
 
 function pageLogin() {
@@ -321,7 +532,7 @@ function pageLogin() {
     const { error } = await sb.auth.signInWithPassword({ email: d.email.trim(), password: d.password });
     if (error) throw error;
     await refreshMe();
-    location.hash = "#/";
+    location.hash = isAdmin() ? "#/admin" : "#/";
   });
 }
 
@@ -380,10 +591,14 @@ async function pageRegister() {
         <small id="college-hint" class="muted"></small></label>
       <div class="two">
         <label>Stream
-          <select name="stream" required>
+          <select name="stream" id="stream" required>
             <option value="">Select…</option>
             ${STREAMS.map((s) => `<option>${s}</option>`).join("")}
           </select></label>
+        <label>Specialization
+          <select name="specialization" id="specialization" disabled><option value="">Choose stream first</option></select></label>
+      </div>
+      <div class="two">
         <label>Year of passing
           <select name="year_of_passing" required>
             <option value="">Select…</option>
@@ -426,6 +641,11 @@ async function pageRegister() {
     else if (uni) { hint.textContent = "✓ College found in our list."; hint.className = "ok"; }
     else { hint.textContent = "Not in our list — that's fine, the admin will verify it manually."; hint.className = "muted"; }
   };
+  document.getElementById("stream").addEventListener("change", (e) => {
+    const sel = document.getElementById("specialization");
+    sel.disabled = !e.target.value;
+    sel.innerHTML = e.target.value ? specOptions(streamCat(e.target.value), "") : `<option value="">Choose stream first</option>`;
+  });
   document.getElementById("country").addEventListener("change", fillColleges);
   collegeIn.addEventListener("input", updateHint);
   form.email.addEventListener("input", updateHint);
@@ -448,7 +668,11 @@ async function pageRegister() {
       password: d.password,
       options: {
         emailRedirectTo: location.origin + location.pathname,
-        data: { full_name, country: d.country.trim(), college: d.college.trim(), stream: d.stream, year_of_passing: String(year) },
+        data: {
+          full_name, country: d.country.trim(), college: d.college.trim(), stream: d.stream,
+          specialization: SPECIALIZATIONS[streamCat(d.stream)].includes(d.specialization) ? d.specialization : "",
+          year_of_passing: String(year),
+        },
       },
     });
     if (error) throw error;
@@ -467,7 +691,7 @@ async function pageWrite(id) {
   if (!state.session) return needLogin();
   if (!state.me) return view(`<div class="empty"><p>Your profile could not be loaded. Please contact the admin.</p></div>`);
 
-  let a = { title: "", category: state.me.stream === "Mechanical Engineering" ? "mechanical" : "civil", summary: "", body: "", media: [] };
+  let a = { title: "", category: streamCat(state.me.stream), specialization: state.me.specialization || "", summary: "", body: "", media: [] };
   if (id) {
     const { data, error } = await sb.from("articles").select("*").eq("id", id).maybeSingle();
     if (error) throw error;
@@ -478,23 +702,30 @@ async function pageWrite(id) {
 
   view(`<div class="editor">
     <h1>${id ? "Edit article" : "Write an article"}</h1>
-    <p class="muted">Only civil or mechanical engineering topics. Your article will be published after the admin approves it${id && a.status === "approved" ? " — editing a published article sends it back for review" : ""}.</p>
+    <div class="notice">
+      <b>How publishing works:</b> fill in the form, then click <b>Submit for review</b>. An editor checks it
+      (usually within a day), and you can follow its status on <a href="#/mine">My articles</a>.
+      You can write in <b>any language</b>; readers can translate it with one click.
+      Only civil or mechanical engineering topics are accepted.${id && a.status === "approved" ? " <br><b>Note:</b> editing a published article sends it back for review." : ""}
+    </div>
     <form id="f" class="form">
-      <label>Title<input name="title" required minlength="5" maxlength="200" value="${esc(a.title)}"></label>
-      <fieldset class="radios"><legend>Category</legend>
+      <label><span><span class="num">1</span> Title</span><input name="title" required minlength="5" maxlength="200" dir="auto" value="${esc(a.title)}" placeholder="e.g. Designing a two-way slab: a worked example"></label>
+      <fieldset class="radios"><legend><span class="num">2</span> Field</legend>
         <label><input type="radio" name="category" value="civil" ${a.category === "civil" ? "checked" : ""}> Civil engineering</label>
         <label><input type="radio" name="category" value="mechanical" ${a.category === "mechanical" ? "checked" : ""}> Mechanical engineering</label>
       </fieldset>
-      <label>Short summary <small class="muted">(optional, shown on the home page)</small>
-        <textarea name="summary" rows="2" maxlength="500">${esc(a.summary || "")}</textarea></label>
+      <label><span><span class="num">3</span> Specialization <small class="muted">(helps readers find your article)</small></span>
+        <select name="specialization" id="specialization">${specOptions(a.category === "mechanical" ? "mechanical" : "civil", a.specialization)}</select></label>
+      <label><span><span class="num">4</span> Short summary <small class="muted">(optional, 1–2 sentences shown on the home page)</small></span>
+        <textarea name="summary" rows="2" maxlength="500" dir="auto">${esc(a.summary || "")}</textarea></label>
       <div class="body-head">
-        <span>Article</span>
+        <span><span class="num">5</span> Article</span>
         <button type="button" class="linkish" id="toggle-preview">Preview</button>
       </div>
-      <textarea name="body" id="body" rows="16" placeholder="Write here. Formatting: # Heading, **bold**, *italic*, - list item, [link text](https://…)">${esc(a.body)}</textarea>
+      <textarea name="body" id="body" rows="16" dir="auto" placeholder="Write here. Formatting: # Heading, **bold**, *italic*, - list item, [link text](https://…)">${esc(a.body)}</textarea>
       <div id="preview" class="prose preview" hidden></div>
 
-      <fieldset class="media-edit"><legend>Media &amp; attachments</legend>
+      <fieldset class="media-edit"><legend><span class="num">6</span> Pictures, files &amp; links <span class="muted">(optional)</span></legend>
         <div id="media-list"></div>
         <div class="row">
           <label class="btn ghost">Upload files
@@ -556,6 +787,12 @@ async function pageWrite(id) {
     drawMedia();
   });
 
+  document.querySelectorAll("input[name=category]").forEach((r) =>
+    r.addEventListener("change", () => {
+      document.getElementById("specialization").innerHTML = specOptions(r.value, "");
+    })
+  );
+
   document.getElementById("toggle-preview").addEventListener("click", (e) => {
     const body = document.getElementById("body");
     const prev = document.getElementById("preview");
@@ -570,6 +807,7 @@ async function pageWrite(id) {
     const payload = {
       title: d.title.trim(),
       category: d.category,
+      specialization: SPECIALIZATIONS[d.category]?.includes(d.specialization) ? d.specialization : null,
       summary: d.summary.trim() || null,
       body: d.body.trim(),
       media,
@@ -589,7 +827,13 @@ async function pageWrite(id) {
 
 async function pageMine() {
   if (!state.session) return needLogin();
-  view(`<h1>My articles</h1><div id="rows"><p class="muted">Loading…</p></div>`);
+  view(`<div class="admin-head"><h1>My articles</h1><a class="btn small" href="#/write">Write new</a></div>
+    <div class="legend">
+      <span><span class="status pending">pending</span> waiting for an editor to review</span>
+      <span><span class="status approved">published</span> live on the site</span>
+      <span><span class="status rejected">rejected</span> see the reason, then edit and resubmit</span>
+    </div>
+    <div id="rows"><p class="muted">Loading…</p></div>`);
   const { data, error } = await sb
     .from("articles")
     .select("id,title,category,status,review_note,created_at")
@@ -605,8 +849,8 @@ async function pageMine() {
     .map((a) => `<div class="tr">
       <div class="grow"><a href="#/article/${a.id}"><b>${esc(a.title)}</b></a>
         <div class="muted small">${catLabel(a.category)} · ${fmtDate(a.created_at)}
-        ${a.status === "rejected" && a.review_note ? ` · <span class="danger-text">${esc(a.review_note)}</span>` : ""}</div></div>
-      <span class="status ${a.status}">${a.status}</span>
+        ${a.status === "rejected" && a.review_note ? ` · <span class="danger-text">Reason: ${esc(a.review_note)}</span>` : ""}</div></div>
+      <span class="status ${a.status}">${a.status === "approved" ? "published" : a.status}</span>
       <a class="btn ghost small" href="#/edit/${a.id}">Edit</a>
       <button class="btn danger small" data-del="${a.id}">Delete</button>
     </div>`)
@@ -616,38 +860,93 @@ async function pageMine() {
   });
 }
 
-async function pageAdmin() {
-  if (!state.session) return needLogin();
-  if (!isAdmin()) return notAllowed();
-  const tab = qs().get("tab") || "pending";
-  const { count } = await sb.from("articles").select("id", { count: "exact", head: true }).eq("status", "pending");
-  const t = (k, label) => `<a class="tab ${tab === k ? "active" : ""}" href="#/admin?tab=${k}">${label}</a>`;
-  view(`<h1>Admin</h1>
-    <div class="tabs">${t("pending", `Pending review${count ? ` <span class="count">${count}</span>` : ""}`)}${t("approved", "Published")}${t("rejected", "Rejected")}${t("users", "Users")}</div>
-    <div id="admin-body"><p class="muted">Loading…</p></div>`);
-  return tab === "users" ? adminUsers() : adminArticles(tab);
+// ------------------------------------------------------------------ admin area (separate screens)
+function adminGate() {
+  if (!state.session) { needLogin(); return false; }
+  if (!isAdmin()) { notAllowed(); return false; }
+  return true;
 }
 
-async function adminArticles(tab) {
-  const { data, error } = await sb
+const countOf = async (q) => (await q).count || 0;
+
+async function pageAdminDashboard() {
+  if (!adminGate()) return;
+  view(`<div class="admin-head"><h1>Dashboard</h1><a class="btn small" href="#/write">New article</a></div>
+    <div id="stats" class="stats"><p class="muted">Loading…</p></div>
+    <div class="admin-grid">
+      <section class="panel"><div class="panel-head"><h3>Waiting for review</h3><a href="#/admin/review">See all →</a></div><div id="dash-pending"></div></section>
+      <section class="panel"><div class="panel-head"><h3>Latest comments</h3><a href="#/admin/comments">See all →</a></div><div id="dash-comments"></div></section>
+    </div>`);
+
+  const art = () => sb.from("articles").select("id", { count: "exact", head: true });
+  const weekAgo = new Date(Date.now() - 7 * 864e5).toISOString();
+  const [pending, members, news, rejected, users, comments] = await Promise.all([
+    countOf(art().eq("status", "pending")),
+    countOf(art().eq("status", "approved").eq("is_bot", false)),
+    countOf(art().eq("status", "approved").eq("is_bot", true)),
+    countOf(art().eq("status", "rejected")),
+    countOf(sb.from("profiles").select("id", { count: "exact", head: true })),
+    countOf(sb.from("comments").select("id", { count: "exact", head: true }).gte("created_at", weekAgo)),
+  ]);
+  const stat = (n, label, href, hot) => `<a class="stat ${hot && n ? "hot" : ""}" href="${href}"><b>${n}</b><span>${label}</span></a>`;
+  document.getElementById("stats").innerHTML =
+    stat(pending, "Pending review", "#/admin/review", true) +
+    stat(members, "Member articles", "#/admin/articles?status=approved&src=members") +
+    stat(news, "News items", "#/admin/articles?status=approved&src=news") +
+    stat(rejected, "Rejected", "#/admin/articles?status=rejected") +
+    stat(users, "Registered users", "#/admin/users") +
+    stat(comments, "Comments this week", "#/admin/comments");
+
+  await adminArticleList(document.getElementById("dash-pending"), { status: "pending", limit: 5 }, pageAdminDashboard);
+  await adminCommentList(document.getElementById("dash-comments"), 5, pageAdminDashboard);
+}
+
+async function pageAdminReview() {
+  if (!adminGate()) return;
+  view(`<div class="admin-head"><h1>Review queue</h1></div>
+    <p class="muted">New and edited articles wait here. Approve to publish, or reject with a reason the author will see.</p>
+    <div id="admin-body"><p class="muted">Loading…</p></div>`);
+  await adminArticleList(document.getElementById("admin-body"), { status: "pending", limit: 200 }, pageAdminReview);
+}
+
+async function pageAdminArticles() {
+  if (!adminGate()) return;
+  const p = qs();
+  const status = ["approved", "rejected"].includes(p.get("status")) ? p.get("status") : "approved";
+  const src = ["members", "news"].includes(p.get("src")) ? p.get("src") : "";
+  const link = (o) => "#/admin/articles?" + new URLSearchParams(Object.entries({ status, src, ...o }).filter(([, v]) => v));
+  const t = (label, o, on) => `<a class="tab ${on ? "active" : ""}" href="${link(o)}">${label}</a>`;
+  view(`<div class="admin-head"><h1>Articles</h1></div>
+    <div class="tabs">
+      ${t("Published", { status: "approved" }, status === "approved")}${t("Rejected / unpublished", { status: "rejected" }, status === "rejected")}
+      <span class="sep"></span>
+      ${t("All sources", { src: "" }, !src)}${t("Members", { src: "members" }, src === "members")}${t("News bot", { src: "news" }, src === "news")}
+    </div>
+    <div id="admin-body"><p class="muted">Loading…</p></div>`);
+  await adminArticleList(document.getElementById("admin-body"), { status, src, limit: 200 }, pageAdminArticles);
+}
+
+async function adminArticleList(box, { status, src = "", limit }, reload) {
+  let q = sb
     .from("articles")
-    .select("id,title,summary,category,status,is_bot,created_at,author:profiles(full_name,college,college_verified)")
-    .eq("status", tab)
-    .order("created_at", { ascending: tab === "pending" })
-    .limit(100);
+    .select("id,title,summary,category,specialization,status,is_bot,created_at,author:profiles(full_name,college,college_verified)")
+    .eq("status", status)
+    .order("created_at", { ascending: status === "pending" })
+    .limit(limit);
+  if (src === "members") q = q.eq("is_bot", false);
+  if (src === "news") q = q.eq("is_bot", true);
+  const { data, error } = await q;
   if (error) throw error;
-  const box = document.getElementById("admin-body");
-  if (!data.length) { box.innerHTML = `<div class="empty"><p>Nothing here.</p></div>`; return; }
+  if (!data.length) { box.innerHTML = `<div class="empty small"><p>Nothing here.</p></div>`; return; }
   box.innerHTML = `<div class="table">${data
     .map((a) => `<div class="tr">
       <div class="grow">
         <a href="#/article/${a.id}"><b>${esc(a.title)}</b></a>
-        <div class="muted small">${catLabel(a.category)} · ${a.is_bot ? "News bot" : esc(a.author?.full_name || "—")}
-          ${a.author?.college ? ` · ${esc(a.author.college)}` : ""}${a.author?.college_verified ? " ✓" : ""} · ${fmtDate(a.created_at)}</div>
-        ${a.summary ? `<div class="small">${esc(a.summary)}</div>` : ""}
+        <div class="muted small">${catLabel(a.category)}${a.specialization ? ` · ${esc(a.specialization)}` : ""}
+          · ${a.is_bot ? "News bot" : esc(a.author?.full_name || "—")}${a.author?.college_verified ? " ✓" : ""} · ${fmtDate(a.created_at)}</div>
       </div>
-      ${tab !== "approved" ? `<button class="btn small" data-act="approved" data-id="${a.id}">Approve</button>` : ""}
-      ${tab !== "rejected" ? `<button class="btn ghost small" data-act="rejected" data-id="${a.id}">${tab === "approved" ? "Unpublish" : "Reject"}</button>` : ""}
+      ${a.status !== "approved" ? `<button class="btn small" data-act="approved" data-id="${a.id}">Approve</button>` : ""}
+      ${a.status !== "rejected" ? `<button class="btn ghost small" data-act="rejected" data-id="${a.id}">${a.status === "approved" ? "Unpublish" : "Reject"}</button>` : ""}
       <button class="btn danger small" data-act="delete" data-id="${a.id}">Delete</button>
     </div>`)
     .join("")}</div>`;
@@ -655,15 +954,53 @@ async function adminArticles(tab) {
     const { act, id } = e.target.dataset;
     if (!act) return;
     const ok = act === "delete" ? await deleteArticle(id) : await setStatus(id, act);
-    if (ok) pageAdmin();
+    if (ok) reload();
   });
 }
 
-async function adminUsers() {
+async function pageAdminComments() {
+  if (!adminGate()) return;
+  view(`<div class="admin-head"><h1>Comments</h1></div>
+    <p class="muted">Comments appear immediately on published articles. Delete anything off-topic or abusive.</p>
+    <div id="admin-body"><p class="muted">Loading…</p></div>`);
+  await adminCommentList(document.getElementById("admin-body"), 200, pageAdminComments);
+}
+
+async function adminCommentList(box, limit, reload) {
+  const { data, error } = await sb
+    .from("comments")
+    .select("id,body,created_at,article_id,article:articles(title),author:profiles(full_name)")
+    .order("created_at", { ascending: false })
+    .limit(limit);
+  if (error) throw error;
+  if (!data.length) { box.innerHTML = `<div class="empty small"><p>No comments yet.</p></div>`; return; }
+  box.innerHTML = `<div class="table">${data
+    .map((c) => `<div class="tr">
+      <div class="grow">
+        <div class="small"><b>${esc(c.author?.full_name || "Former member")}</b> on
+          <a href="#/article/${c.article_id}">${esc(c.article?.title || "article")}</a> · <span class="muted">${fmtDate(c.created_at)}</span></div>
+        <div class="comment-body">${esc(c.body)}</div>
+      </div>
+      <button class="btn danger small" data-del="${c.id}">Delete</button>
+    </div>`)
+    .join("")}</div>`;
+  box.addEventListener("click", async (e) => {
+    const id = e.target.dataset.del;
+    if (!id || !confirm("Delete this comment?")) return;
+    const { error: err } = await sb.from("comments").delete().eq("id", id);
+    if (err) return toast(err.message, "error");
+    toast("Comment deleted");
+    reload();
+  });
+}
+
+async function pageAdminUsers() {
+  if (!adminGate()) return;
+  view(`<div class="admin-head"><h1>Users</h1></div><div id="admin-body"><p class="muted">Loading…</p></div>`);
   const [{ data, error }, unis] = await Promise.all([sb.rpc("admin_list_users"), loadUniversities().catch(() => null)]);
   if (error) throw error;
   const box = document.getElementById("admin-body");
-  box.innerHTML = `<p class="muted">${data.length} registered users. "Email matches" means the user's e-mail domain belongs to the college they chose — a strong sign they are genuine.</p>
+  box.innerHTML = `<p class="muted">${data.length} registered users. "Email matches college" means the user's e-mail domain belongs to the college they chose — a strong sign they are genuine.</p>
   <div class="table">${data
     .map((u) => {
       const uni = findUni(unis, u.country, u.college);
@@ -688,7 +1025,7 @@ async function adminUsers() {
     const { error: err } = await sb.from("profiles").update({ college_verified: e.target.dataset.v !== "true" }).eq("id", id);
     if (err) return toast(err.message, "error");
     toast("Updated");
-    pageAdmin();
+    pageAdminUsers();
   });
 }
 
@@ -703,11 +1040,16 @@ const routes = [
   [/^\/write$/, () => pageWrite()],
   [/^\/edit\/(\d+)$/, (id) => pageWrite(id)],
   [/^\/mine$/, pageMine],
-  [/^\/admin$/, pageAdmin],
+  [/^\/admin$/, pageAdminDashboard],
+  [/^\/admin\/review$/, pageAdminReview],
+  [/^\/admin\/articles$/, pageAdminArticles],
+  [/^\/admin\/comments$/, pageAdminComments],
+  [/^\/admin\/users$/, pageAdminUsers],
 ];
 
 async function router() {
   const path = location.hash.replace(/^#/, "").split("?")[0];
+  renderNav();
   for (const [re, fn] of routes) {
     const m = path.match(re);
     if (m) {

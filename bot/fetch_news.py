@@ -1,7 +1,7 @@
 """
 Daily engineering news bot.
 
-Reads free RSS feeds, keeps the newest civil / mechanical engineering stories,
+Reads free RSS feeds per civil / mechanical specialization, keeps the newest stories,
 and posts them to the website as "News" articles (headline + short summary +
 link to the original — it never copies full articles).
 
@@ -12,6 +12,8 @@ Environment variables:
   SUPABASE_URL          https://xxxx.supabase.co
   SUPABASE_SERVICE_KEY  secret / service_role key (keep in GitHub Secrets!)
   BOT_AUTO_PUBLISH      "true" (default) publishes immediately; "false" sends to your review queue
+  BOT_MAX_AGE_DAYS      how far back to look (default 3; use e.g. 30 once to fill the site)
+  BOT_MAX_PER_TOPIC     new items per specialization per run (default 2)
 """
 import html
 import json
@@ -24,16 +26,44 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 
-# (category, feed URL). Add or remove feeds freely; a broken feed is skipped.
-FEEDS = [
-    ("civil", "https://news.google.com/rss/search?q=%22civil+engineering%22+when:2d&hl=en-IN&gl=IN&ceid=IN:en"),
-    ("civil", "https://news.google.com/rss/search?q=(bridge+OR+tunnel+OR+infrastructure+OR+geotechnical)+engineering+when:2d&hl=en-IN&gl=IN&ceid=IN:en"),
-    ("civil", "https://www.newcivilengineer.com/feed"),
-    ("civil", "https://www.constructiondive.com/feeds/news/"),
-    ("mechanical", "https://news.google.com/rss/search?q=%22mechanical+engineering%22+when:2d&hl=en-IN&gl=IN&ceid=IN:en"),
+# Google News search per specialization (headline + link only). Edit freely.
+# (category, specialization or None, search words)
+TOPICS = [
+    ("civil", None, '"civil engineering"'),
+    ("civil", "Structural Engineering", '"structural engineering" OR "structural engineer" OR "steel structure"'),
+    ("civil", "Geotechnical Engineering", 'geotechnical OR "soil mechanics" OR "foundation engineering" OR landslide engineering'),
+    ("civil", "Transportation Engineering", '"highway engineering" OR "transportation engineering" OR "metro rail" construction OR expressway construction'),
+    ("civil", "Environmental Engineering", '"environmental engineering" OR "wastewater treatment" OR "sewage treatment plant"'),
+    ("civil", "Water Resources Engineering", 'dam engineering OR irrigation project OR "water resources" engineering OR canal project'),
+    ("civil", "Construction Management", '"construction management" OR "construction project" infrastructure OR "construction industry"'),
+    ("civil", "Surveying & Geomatics", 'surveying OR geomatics OR "drone survey" OR "land survey" engineering'),
+    ("civil", "Concrete & Building Materials", 'concrete technology OR "cement" construction OR "building materials" OR "green concrete"'),
+    ("civil", "Earthquake Engineering", '"earthquake engineering" OR "seismic design" OR "earthquake resistant"'),
+    ("civil", "Coastal & Ocean Engineering", '"coastal engineering" OR "port construction" OR seawall OR "offshore structure"'),
+    ("civil", "Urban Planning & Infrastructure", '"smart city" infrastructure OR "urban infrastructure" OR "urban planning"'),
+    ("civil", None, 'bridge OR tunnel construction engineering'),
+    ("mechanical", None, '"mechanical engineering"'),
+    ("mechanical", "Thermal Engineering", '"thermal engineering" OR "heat transfer" OR "gas turbine" OR "steam turbine"'),
+    ("mechanical", "Manufacturing & Production", '"manufacturing technology" OR "3D printing" industrial OR "additive manufacturing" OR CNC machining'),
+    ("mechanical", "Automobile Engineering", '"automotive engineering" OR "electric vehicle" engine OR "vehicle engineering"'),
+    ("mechanical", "Mechatronics & Robotics", '"industrial robot" OR mechatronics OR "robotics engineering"'),
+    ("mechanical", "HVAC & Refrigeration", 'HVAC OR refrigeration OR "heat pump" engineering'),
+    ("mechanical", "Energy & Power Plants", '"power plant" engineering OR "wind turbine" OR hydropower turbine'),
+    ("mechanical", "Materials & Metallurgy", 'metallurgy OR "materials engineering" OR "steel" alloy research'),
 ]
-MAX_PER_CATEGORY = {"civil": 8, "mechanical": 4}   # posts per day
-MAX_AGE = timedelta(days=3)
+EXTRA_FEEDS = [  # (category, specialization, RSS URL) from engineering publishers
+    ("civil", None, "https://www.newcivilengineer.com/feed"),
+    ("civil", "Construction Management", "https://www.constructiondive.com/feeds/news/"),
+]
+MAX_PER_TOPIC = int(os.environ.get("BOT_MAX_PER_TOPIC", "2"))   # new items per topic per run
+MAX_AGE = timedelta(days=int(os.environ.get("BOT_MAX_AGE_DAYS", "3")))
+
+
+def google_news(query: str, days: int) -> str:
+    from urllib.parse import quote_plus
+    return f"https://news.google.com/rss/search?q={quote_plus(f'({query}) when:{days}d')}&hl=en-IN&gl=IN&ceid=IN:en"
+
+
 ATOM = "{http://www.w3.org/2005/Atom}"
 
 
@@ -83,7 +113,7 @@ def parse_feed(xml_bytes: bytes):
         }
 
 
-def to_row(cat: str, item: dict, publish: bool):
+def to_row(cat: str, spec, item: dict, publish: bool):
     title, source = item["title"], item["source"]
     if source and title.endswith(" - " + source):  # Google News appends " - Publisher"
         title = title[: -len(source) - 3].strip()
@@ -98,6 +128,7 @@ def to_row(cat: str, item: dict, publish: bool):
     return {
         "title": title[:200],
         "category": cat,
+        "specialization": spec,
         "summary": summary or None,
         "body": body.strip(),
         "media": [],
@@ -136,20 +167,22 @@ def main() -> int:
         return 1
 
     now = datetime.now(timezone.utc)
+    days = max(1, MAX_AGE.days)
+    sources = [(c, s, google_news(q, days)) for c, s, q in TOPICS] + EXTRA_FEEDS
     seen_links, seen_titles = set(), set()
-    picked = {c: [] for c in MAX_PER_CATEGORY}
+    rows = []
 
-    for cat, url in FEEDS:
+    for cat, spec, url in sources:
         try:
             items = list(parse_feed(http_get(url)))
         except (urllib.error.URLError, ET.ParseError, TimeoutError) as e:
             print(f"! skipped {url}: {e}")
             continue
-        print(f"  {len(items):3d} items  {url}")
+        picked = []
         for it in items:
             if it["date"] and now - it["date"] > MAX_AGE:
                 continue
-            row = to_row(cat, it, publish)
+            row = to_row(cat, spec, it, publish)
             if not row:
                 continue
             norm = re.sub(r"\W+", " ", row["title"].lower()).strip()
@@ -157,12 +190,10 @@ def main() -> int:
                 continue
             seen_links.add(row["source_url"])
             seen_titles.add(norm)
-            picked[cat].append((it["date"] or now, row))
-
-    rows = []
-    for cat, lst in picked.items():
-        lst.sort(key=lambda x: x[0], reverse=True)
-        rows += [r for _, r in lst[: MAX_PER_CATEGORY[cat]]]
+            picked.append((it["date"] or now, row))
+        picked.sort(key=lambda x: x[0], reverse=True)
+        rows += [r for _, r in picked[:MAX_PER_TOPIC]]
+        print(f"  {len(items):3d} items, {min(len(picked), MAX_PER_TOPIC)} kept  {cat}/{spec or 'general'}")
 
     if not rows:
         print("No new stories found.")

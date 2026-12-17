@@ -5,8 +5,8 @@ window.CONFIG = {
   SUPABASE_URL: "https://ymndmbweiwxeahxgczuv.supabase.co",
   SUPABASE_ANON_KEY: "sb_publishable_Bk8VgktpuSKu5zVe4YcyYQ_rFVpM6eB",
 
-  SITE_NAME: "CivilMech Journal",
-  TAGLINE: "Articles, notes and news on civil and mechanical engineering — written by students and engineers, reviewed before publishing.",
+  SITE_NAME: "CoreEngineers",
+  TAGLINE: "Practical articles, notes and news on civil and mechanical engineering, written by students and working engineers and reviewed before publishing.",
 
   // Free, open list of ~10,000 universities worldwide (country, name, e-mail domains).
   UNIVERSITY_LIST_URL:

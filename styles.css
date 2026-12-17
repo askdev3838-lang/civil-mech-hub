@@ -154,3 +154,66 @@ legend { font-size: .9rem; font-weight: 500; padding: 0 6px; }
   .form .two { grid-template-columns: 1fr; }
   .search, .search input { width: 100%; }
 }
+
+/* specialization tag + filters */
+.spec { font-size: .75rem; color: var(--muted); text-decoration: none; border: 1px solid var(--line); border-radius: 999px; padding: 0 .55em; }
+.spec:hover { color: var(--ink); border-color: var(--ink); }
+.filters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.filters select { width: auto; max-width: 260px; }
+.nav a.current { font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
+
+/* comments */
+.comments { margin-top: 40px; border-top: 1px solid var(--line); padding-top: 8px; }
+.comment { padding: 12px 0; border-bottom: 1px dashed var(--line); }
+.comment-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: .9rem; }
+.comment-head button { margin-left: auto; }
+.comment-body { white-space: pre-wrap; margin-top: 4px; font-size: .95rem; }
+.comment-form { margin-top: 16px; }
+
+/* admin area: its own look so it is never confused with the public site */
+body.admin-mode { background: #f1f3f5; }
+body.admin-mode .site-header { background: #1e2226; color: #f1f3f5; border-bottom: 0; }
+body.admin-mode .mark { background: #f1f3f5; color: #1e2226; }
+body.admin-mode .btn.ghost { color: inherit; }
+body.admin-mode .site-header .btn.ghost { border-color: #4a5058; }
+body.admin-mode .wrap { max-width: 1100px; }
+body.admin-mode h1 { font-family: var(--sans); font-size: 1.5rem; }
+body.admin-mode .site-footer { display: none; }
+.admin-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; margin: 16px 0 24px; }
+.stat { display: grid; gap: 2px; background: var(--paper); border: 1px solid #dde1e5; border-radius: var(--radius); padding: 14px 16px; text-decoration: none; }
+.stat b { font-size: 1.7rem; font-family: var(--sans); }
+.stat span { font-size: .85rem; color: var(--muted); }
+.stat:hover { border-color: var(--ink); }
+.stat.hot { border-color: var(--civil); }
+.stat.hot b { color: var(--civil); }
+.admin-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.panel { background: var(--paper); border: 1px solid #dde1e5; border-radius: var(--radius); padding: 4px 16px 8px; min-width: 0; }
+.panel-head { display: flex; justify-content: space-between; align-items: baseline; }
+.panel-head h3 { font-family: var(--sans); font-size: 1rem; }
+.panel-head a { font-size: .85rem; text-decoration: none; }
+.panel .table { border-top: 0; }
+.empty.small { padding: 16px 0; }
+
+@media (max-width: 800px) {
+  .admin-grid { grid-template-columns: 1fr; }
+  body.admin-mode .nav { flex-wrap: wrap; gap: 10px; }
+  body.admin-mode .header-row { height: auto; padding: 10px 0; flex-wrap: wrap; }
+}
+
+/* guidance for users */
+.steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; padding: 0; margin: 0 0 1.2rem;
+  list-style: none; counter-reset: step; }
+.steps li { counter-increment: step; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 10px 12px 10px 44px; position: relative; font-size: .9rem; color: #3b4046; }
+.steps li::before { content: counter(step); position: absolute; left: 12px; top: 10px; width: 22px; height: 22px; border-radius: 50%;
+  background: var(--ink); color: var(--bg); font: 600 .75rem/22px var(--sans); text-align: center; }
+.num { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--ink); color: var(--bg);
+  font-size: .72rem; font-weight: 600; margin-right: 4px; vertical-align: 1px; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 20px; font-size: .85rem; color: var(--muted); margin: 4px 0 16px; }
+.legend .status { margin-right: 4px; }
+
+/* translate bar */
+.translate-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0; padding: 8px 12px;
+  background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); font-size: .9rem; }
+.translate-bar select { width: auto; padding: .3em .5em; }
