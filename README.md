@@ -1,5 +1,7 @@
 # CivilMech Journal
 
+**Live site:** <https://askdev3838-lang.github.io/civil-mech-hub/>
+
 A simple, free website where students and engineers publish **civil and mechanical engineering** articles.
 Every article is approved by the admin before it goes live. A news bot posts the latest engineering news every day.
 
@@ -27,6 +29,9 @@ Every article is approved by the admin before it goes live. A news bot posts the
 ---
 
 ## Setup (about 20 minutes, one time)
+
+> **This site is already set up.** Supabase project, GitHub Pages, login URLs and admin account are done.
+> The steps below are kept for reference, or for setting up a copy from scratch.
 
 ### 1. Create the free Supabase project
 1. Sign up at <https://supabase.com> → **New project** (Free plan). Pick a region close to your users, such as Mumbai.
@@ -80,6 +85,22 @@ cd civil-mech-hub
 python -m http.server 8000
 ```
 Then open <http://localhost:8000>.
+
+No Python? With Node.js installed, run `npx http-server -p 8000` in the same folder instead.
+
+## Updating the live site
+Edit the files, then:
+```
+git add .
+git commit -m "Describe your change"
+git push
+```
+GitHub Pages updates the site within a minute or two.
+
+**Using two GitHub accounts on one computer:** this repository is set to push as `askdev3838-lang`
+(the username is in the remote URL, so Git Credential Manager keeps that login separate from your other account).
+Its commit name and e-mail are set for this folder only (`git config user.name` / `user.email`, without `--global`).
+If a push asks you to sign in, sign in as **askdev3838-lang**.
 
 ## Free-plan limits to know about
 - **Sign-up e-mails**: Supabase's built-in e-mail sender only allows a few e-mails per hour, which is fine for testing.
