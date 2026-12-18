@@ -155,7 +155,7 @@ end $$;
 
 -- ---------- File storage (images, PDFs, audio, short videos) ----------
 insert into storage.buckets (id, name, public, file_size_limit)
-values ('media', 'media', true, 52428800)            -- 50 MB per file (free-plan maximum)
+values ('media', 'media', true, 10485760)            -- 10 MB per file (see 003_storage_limits.sql)
 on conflict (id) do nothing;
 
 drop policy if exists "media upload own folder" on storage.objects;

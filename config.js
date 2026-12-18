@@ -5,6 +5,11 @@ window.CONFIG = {
   SUPABASE_URL: "https://ymndmbweiwxeahxgczuv.supabase.co",
   SUPABASE_ANON_KEY: "sb_publishable_Bk8VgktpuSKu5zVe4YcyYQ_rFVpM6eB",
 
+  // Cloudflare Turnstile "Site Key" (public, safe here). Leave "" to switch the bot check off.
+  // Order matters: publish the site with the key FIRST, then turn CAPTCHA on in Supabase
+  // (Authentication → Attack Protection) with the matching SECRET key. Never put the secret key here.
+  TURNSTILE_SITE_KEY: "",
+
   SITE_NAME: "CoreEngineers",
   CONTACT_EMAIL: "manojdev3838@gmail.com", // optional: shown on the Terms & Privacy page for questions and takedown requests
   TAGLINE: "Practical articles, notes and news on civil and mechanical engineering, written by students and working engineers and reviewed before publishing.",

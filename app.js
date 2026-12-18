@@ -3,7 +3,8 @@
 
 const CONFIG = window.CONFIG;
 const app = document.getElementById("app");
-const MAX_FILE_MB = 50;
+const MAX_FILE_MB = 10;       // keep in step with supabase/003_storage_limits.sql
+const IMAGE_MAX_SIDE = 2000;  // photos are resized to at most this many pixels wide/high before upload
 const PAGE_SIZE = 12;
 const STREAMS = ["Civil Engineering", "Mechanical Engineering"];
 const SPECIALIZATIONS = {
@@ -69,6 +70,71 @@ function toast(msg, kind = "") {
   t.className = `show ${kind}`;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (t.className = ""), 4000);
+}
+
+// Shrink large photos before upload: saves storage, bandwidth and page load time.
+// Keeps the original when it can't be shrunk (GIF animations, SVG drawings, or already small files).
+async function shrinkImage(file) {
+  if (!/^image\/(jpeg|png|webp|bmp)$/.test(file.type) || file.size < 300 * 1024) return file;
+  try {
+    const bmp = await createImageBitmap(file);
+    const scale = Math.min(1, IMAGE_MAX_SIDE / Math.max(bmp.width, bmp.height));
+    const w = Math.round(bmp.width * scale), h = Math.round(bmp.height * scale);
+    const canvas = document.createElement("canvas");
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    if (file.type !== "image/png") { ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h); } // JPEG has no transparency
+    ctx.drawImage(bmp, 0, 0, w, h);
+    bmp.close?.();
+    // PNGs (often diagrams with transparency) stay PNG unless WebP is much smaller; photos become WebP
+    const blob = await new Promise((res) => canvas.toBlob(res, "image/webp", 0.85));
+    if (!blob || blob.type !== "image/webp" || blob.size >= file.size) return file;
+    return new File([blob], file.name.replace(/\.[^.]+$/, "") + ".webp", { type: "image/webp" });
+  } catch {
+    return file;
+  }
+}
+
+// Bot check on sign-in, sign-up and password reset (Cloudflare Turnstile, free).
+// Off until CONFIG.TURNSTILE_SITE_KEY is set. Supabase checks the token on its side once CAPTCHA is turned on there.
+const CAPTCHA_ON = !!CONFIG.TURNSTILE_SITE_KEY;
+let turnstileLoading = null;
+function loadTurnstile() {
+  if (window.turnstile) return Promise.resolve();
+  return (turnstileLoading ||= new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+    s.async = true;
+    s.onload = resolve;
+    s.onerror = () => { turnstileLoading = null; reject(new Error("Couldn't load the security check. Please check your connection and reload.")); };
+    document.head.appendChild(s);
+  }));
+}
+// Adds the check above the form's submit button. Use: const c = captcha(form); … captchaToken: await c.token()
+function captcha(form) {
+  if (!CAPTCHA_ON) return { token: async () => undefined, reset() {} };
+  const box = document.createElement("div");
+  box.className = "captcha";
+  form.querySelector("button[type=submit]").before(box);
+  let tok = null, id = null;
+  const ready = loadTurnstile().then(() => {
+    if (!box.isConnected) return;
+    id = window.turnstile.render(box, {
+      sitekey: CONFIG.TURNSTILE_SITE_KEY,
+      theme: "light",
+      callback: (t) => (tok = t),
+      "expired-callback": () => (tok = null),
+      "error-callback": () => { tok = null; },
+    });
+  }).catch((e) => { box.textContent = e.message; box.classList.add("danger-text"); });
+  return {
+    async token() {
+      await ready;
+      if (!tok) throw new Error("Please wait for the security check above the button to finish, then try again.");
+      return tok;
+    },
+    reset() { tok = null; if (id !== null) window.turnstile.reset(id); }, // each token works only once
+  };
 }
 
 // Wire a form: collects fields, disables the button while busy, shows errors as toasts.
@@ -656,8 +722,12 @@ function pageLogin() {
     </form>
     <p class="muted"><a href="#/forgot">Forgot password?</a> · New here? <a href="#/register">Create an account</a></p>
   </div>`);
-  onSubmit(document.getElementById("f"), async (d) => {
-    const { error } = await sb.auth.signInWithPassword({ email: d.email.trim(), password: d.password });
+  const loginForm = document.getElementById("f");
+  const cap = captcha(loginForm);
+  onSubmit(loginForm, async (d) => {
+    const captchaToken = await cap.token();
+    const { error } = await sb.auth.signInWithPassword({ email: d.email.trim(), password: d.password, options: { captchaToken } });
+    cap.reset();
     if (error) throw error;
     await refreshMe();
     location.hash = isAdmin() ? "#/admin" : "#/";
@@ -672,8 +742,12 @@ function pageForgot() {
       <button class="btn" type="submit">Send reset link</button>
     </form>
   </div>`);
-  onSubmit(document.getElementById("f"), async (d) => {
-    const { error } = await sb.auth.resetPasswordForEmail(d.email.trim(), { redirectTo: location.origin + location.pathname });
+  const forgotForm = document.getElementById("f");
+  const cap = captcha(forgotForm);
+  onSubmit(forgotForm, async (d) => {
+    const captchaToken = await cap.token();
+    const { error } = await sb.auth.resetPasswordForEmail(d.email.trim(), { redirectTo: location.origin + location.pathname, captchaToken });
+    cap.reset();
     if (error) throw error;
     view(`<div class="empty"><p>If that e-mail is registered, a reset link is on its way. Check your inbox.</p></div>`);
   });
@@ -845,6 +919,7 @@ async function pageRegister() {
   form.email.addEventListener("input", updateHint);
   fillColleges();
 
+  const cap = captcha(form);
   onSubmit(form, async (d) => {
     const full_name = d.full_name.trim().replace(/\s+/g, " ");
     const year = parseInt(d.year_of_passing, 10);
@@ -859,10 +934,12 @@ async function pageRegister() {
     if (!d.agree_rules) throw new Error("Please agree to follow the Community Guidelines.");
     if (!d.agree_age) throw new Error("You must be at least 16 years old to join.");
 
+    const captchaToken = await cap.token();
     const { data, error } = await sb.auth.signUp({
       email: d.email.trim(),
       password: d.password,
       options: {
+        captchaToken,
         emailRedirectTo: location.origin + location.pathname,
         data: {
           full_name, country: d.country.trim(), college: d.college.trim(), stream: d.stream,
@@ -873,6 +950,7 @@ async function pageRegister() {
         },
       },
     });
+    cap.reset();
     if (error) throw error;
     if (data.session) {
       await refreshMe();
@@ -930,7 +1008,7 @@ async function pageWrite(id) {
           <label class="btn ghost">Upload files
             <input type="file" id="file" multiple hidden
               accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.dwg,.dxf,.step,.stp,.zip,.txt,.csv"></label>
-          <span id="upload-status" class="muted">Images, PDFs, drawings, audio, short videos — up to ${MAX_FILE_MB} MB each. For long videos, upload to YouTube and add the link below.</span>
+          <span id="upload-status" class="muted">Images, PDFs, drawings, audio, short clips — up to ${MAX_FILE_MB} MB each (large photos are resized for you). For videos, upload to YouTube and add the link below.</span>
         </div>
         <div class="row">
           <input id="link-url" type="url" placeholder="https://… (YouTube video, reference, dataset)">
@@ -961,8 +1039,13 @@ async function pageWrite(id) {
 
   document.getElementById("file").addEventListener("change", async (e) => {
     const statusEl = document.getElementById("upload-status");
-    for (const file of e.target.files) {
-      if (file.size > MAX_FILE_MB * 1024 * 1024) { toast(`${file.name} is bigger than ${MAX_FILE_MB} MB`, "error"); continue; }
+    for (const original of e.target.files) {
+      statusEl.textContent = `Preparing ${original.name}…`;
+      const file = await shrinkImage(original);
+      if (file.size > MAX_FILE_MB * 1024 * 1024) {
+        toast(`${original.name} is bigger than ${MAX_FILE_MB} MB. For videos, upload to YouTube and add the link below.`, "error");
+        continue;
+      }
       statusEl.textContent = `Uploading ${file.name}…`;
       const path = `${state.me.id}/${Date.now()}-${file.name.replace(/[^\w.-]+/g, "_").slice(-80)}`;
       const { error } = await sb.storage.from("media").upload(path, file, { contentType: file.type || undefined });
