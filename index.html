@@ -3,9 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>CoreEngineers</title>
-  <meta name="description" content="Articles on civil and mechanical engineering, written by students and engineers and reviewed before publishing.">
+  <title>CoreEngineers · Civil &amp; Mechanical Engineering Articles, Research and R&amp;D News</title>
+  <meta name="description" content="Civil and mechanical engineering articles, open-access research summaries and R&amp;D news: structural, geotechnical, thermal, design, manufacturing and more. Written by students and engineers, reviewed before publishing.">
+  <link rel="canonical" href="https://askdev3838-lang.github.io/civil-mech-hub/">
+  <meta property="og:site_name" content="CoreEngineers">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="CoreEngineers · Civil &amp; Mechanical Engineering Articles">
+  <meta property="og:description" content="Engineering articles, research summaries and R&amp;D news, written by students and engineers and reviewed before publishing.">
+  <meta property="og:url" content="https://askdev3838-lang.github.io/civil-mech-hub/">
+  <meta name="twitter:card" content="summary">
+  <meta name="theme-color" content="#f3ecdc">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <!-- Only these sources may load code, data, fonts and frames. Blocks injected scripts (XSS). -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' https: data: blob:; media-src 'self' https: blob:; connect-src 'self' https://ymndmbweiwxeahxgczuv.supabase.co wss://ymndmbweiwxeahxgczuv.supabase.co https://api.mymemory.translated.net https://raw.githubusercontent.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <link rel="sitemap" type="application/xml" href="sitemap.xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=Lora:ital,wght@0,400;0,500;0,600;1,400&family=Playfair+Display:ital,wght@0,600;0,700;0,800;1,600&display=swap">
   <link rel="stylesheet" href="styles.css">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"CoreEngineers","url":"https://askdev3838-lang.github.io/civil-mech-hub/","description":"Civil and mechanical engineering articles, research summaries and R&D news."}</script>
 </head>
 <body>
   <header class="site-header">
@@ -19,17 +34,25 @@
     </div>
   </header>
 
-  <main id="app" class="wrap"></main>
+  <main id="app" class="wrap">
+    <!-- Shown until the app loads, and to search engines: plain links to every article. -->
+    <section class="topic-head">
+      <h1>Civil &amp; mechanical engineering articles</h1>
+      <p class="lead">Practical articles, open-access research summaries and R&amp;D news, written by students and working engineers and reviewed before publishing.</p>
+      <p><a href="a/">Browse all articles</a> · <a href="topics/civil-engineering.html">Civil engineering</a> · <a href="topics/mechanical-engineering.html">Mechanical engineering</a></p>
+    </section>
+  </main>
 
   <footer class="site-footer">
-    <div class="wrap">CoreEngineers · Civil &amp; mechanical engineering research, R&amp;D and ideas · Member articles are reviewed before publishing. · <a href="#/terms">Terms</a> · <a href="#/terms?s=privacy">Privacy</a> · <a href="#/terms?s=guidelines">Guidelines</a></div>
+    <div class="wrap">CoreEngineers · Civil &amp; mechanical engineering research, R&amp;D and ideas · Member articles are reviewed before publishing. · <a href="a/">All articles</a> · <a href="topics/civil-engineering.html">Civil</a> · <a href="topics/mechanical-engineering.html">Mechanical</a> · <a href="#/terms">Terms</a> · <a href="#/terms?s=privacy">Privacy</a> · <a href="#/terms?s=guidelines">Guidelines</a></div>
   </footer>
 
   <div id="toast" role="status" aria-live="polite"></div>
 
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="https://cdn.jsdelivr.net/npm/marked@12/marked.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
+  <!-- Exact versions + integrity hashes: if the CDN copy is ever tampered with, the browser refuses to run it. -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/dist/umd/supabase.js" integrity="sha384-FwcSWLQVADltHPNUvAcFYVAWQOxfo21+ooyn1d4/w2k41CctUzs4Fn9o3nO11RE7" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js" integrity="sha384-/TQbtLCAerC3jgaim+N78RZSDYV7ryeoBCVqTuzRrFec2akfBkHS7ACQ3PQhvMVi" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.5.1/dist/purify.min.js" integrity="sha384-0wW2WsM7JTc/TTsxe+kNSzU+dvZH64ADzDeTAofsegjyZ0zHFqR13c2PNlRYidAV" crossorigin="anonymous"></script>
   <script src="config.js"></script>
   <script src="app.js"></script>
 </body>

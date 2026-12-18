@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://askdev3838-lang.github.io/civil-mech-hub/sitemap.xml

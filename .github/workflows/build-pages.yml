@@ -1,0 +1,40 @@
+name: Build search-engine pages
+
+# Writes one real HTML page per published article (a/), topic pages (topics/),
+# sitemap.xml and robots.txt, so Google can find and index every article.
+on:
+  schedule:
+    - cron: "15 */6 * * *"         # every 6 hours, so newly approved articles show up the same day
+  workflow_run:
+    workflows: ["Daily engineering research bot"]
+    types: [completed]              # right after the bot has posted new items
+  workflow_dispatch:                # run it by hand from the Actions tab after approving articles
+
+permissions:
+  contents: write
+
+concurrency:
+  group: site-commits               # never push at the same moment as another run
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Build pages from published articles
+        run: node bot/build_pages.mjs
+
+      - name: Commit if anything changed
+        run: |
+          git add -A a topics sitemap.xml robots.txt
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git config user.name "pages-bot"
+          git config user.email "pages-bot@users.noreply.github.com"
+          git commit -m "pages: rebuild article pages and sitemap"
+          git pull --rebase && git push

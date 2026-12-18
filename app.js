@@ -32,7 +32,7 @@ if (!CONFIG || CONFIG.SUPABASE_URL.includes("YOUR-")) {
 const sb = supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY);
 const state = { session: null, me: null };
 
-document.title = CONFIG.SITE_NAME;
+const DEFAULT_TITLE = document.title; // set in index.html, written for search engines
 document.getElementById("site-name").textContent = CONFIG.SITE_NAME;
 
 // ------------------------------------------------------------------ helpers
@@ -55,6 +55,10 @@ function safeUrl(u) {
 
 function view(html) {
   app.innerHTML = html;
+  // Soft fade-in on every page change (skipped for people who prefer reduced motion, see styles.css)
+  app.classList.remove("fade-in");
+  void app.offsetWidth;
+  app.classList.add("fade-in");
   window.scrollTo(0, 0);
 }
 
@@ -309,6 +313,7 @@ async function pageHome() {
 
   const hero = state.session || f.q || f.cat || f.kind || page ? "" : `
     <section class="hero"><div class="hero-in">
+      <p class="eyebrow">Est. 2026 · Civil &amp; Mechanical · Reviewed by editors</p>
       <h1>Engineering<br>research &amp; ideas</h1>
       <p>A place to read, write and discuss civil and mechanical engineering, from new research to hands-on know-how.</p>
       <a class="btn big" href="#/register">Start reading free</a>
@@ -418,6 +423,7 @@ async function pageArticle(id) {
   if (error) throw error;
   if (!a) return view(`<div class="empty"><p>This article doesn't exist or hasn't been published yet.</p></div>`);
 
+  document.title = `${a.title} | ${CONFIG.SITE_NAME}`;
   const mine = state.me && a.author_id === state.me.id;
   const s = sourceInfo(a);
   const sub = a.is_bot
@@ -1390,6 +1396,7 @@ const routes = [
 
 async function router() {
   const path = location.hash.replace(/^#/, "").split("?")[0];
+  document.title = DEFAULT_TITLE;
   renderNav();
   for (const [re, fn] of routes) {
     const m = path.match(re);

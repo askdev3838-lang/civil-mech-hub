@@ -15,6 +15,10 @@ on:
 permissions:
   contents: write           # only used for the weekly keep-alive commit below
 
+concurrency:
+  group: site-commits       # shared with build-pages.yml so two pushes never collide
+  cancel-in-progress: false
+
 jobs:
   fetch-news:
     runs-on: ubuntu-latest
