@@ -8,7 +8,7 @@ window.CONFIG = {
   // Cloudflare Turnstile "Site Key" (public, safe here). Leave "" to switch the bot check off.
   // Order matters: publish the site with the key FIRST, then turn CAPTCHA on in Supabase
   // (Authentication → Attack Protection) with the matching SECRET key. Never put the secret key here.
-  TURNSTILE_SITE_KEY: "",
+  TURNSTILE_SITE_KEY: "0x4AAAAAAG1b2mlBBMOO_OdI",
 
   SITE_NAME: "CoreEngineers",
   CONTACT_EMAIL: "manojdev3838@gmail.com", // optional: shown on the Terms & Privacy page for questions and takedown requests
