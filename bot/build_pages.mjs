@@ -77,6 +77,29 @@ function sourceInfo(a) {
   return { name: m ? m[1] : "Engineering press", kind: patent ? "patent" : "rnd", label: kindLabel(patent ? "patent" : "rnd") };
 }
 
+function splitAuthors(body) {
+  const m = String(body || "").match(/^\*\*Authors:\*\*\s*(.+)\n+/);
+  // "**Abstract**" becomes a small heading, so the drop cap falls on the first real sentence
+  const rest = (m ? body.slice(m[0].length) : String(body || "")).replace(/^\*\*Abstract\*\*\s*\n/, "### Abstract\n");
+  return { authors: m ? m[1].trim() : "", body: rest };
+}
+const HL_WORDS = /\b(result|show|found|find|reveal|demonstrat|develop|propos|novel|new|improv|increas|reduc|decreas|enhanc|achiev|outperform|significant|efficien|first|enabl|conclu|lower|higher|faster|cheaper|stronger)\w*/gi;
+function highlightsOf(body) {
+  const text = String(body || "")
+    .replace(/^\*\*Authors:\*\*.*$/m, "").replace(/\*\*Abstract\*\*/g, "")
+    .replace(/^\*(Published in|Source:)[\s\S]*?\*\s*$/gm, "")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[#>*_`|]+/g, " ").replace(/\s+/g, " ").trim();
+  const sents = (text.match(/[^.!?]+(?:[.!?](?![\s"”’)]|$)[^.!?]*)*[.!?]+["”’)]?(?=\s|$)/g) || [])
+    .map((x) => x.trim()).filter((x) => x.length >= 50 && x.length <= 320);
+  if (sents.length < 4) return [];
+  const n = Math.min(4, Math.ceil(sents.length / 2));
+  return sents
+    .map((x, i) => ({ x, i, score: (/\d/.test(x) ? 2 : 0) + (/%|percent|times|fold/i.test(x) ? 1 : 0) + Math.min(3, (x.match(HL_WORDS) || []).length) + (i === 0 ? 1.5 : 0) }))
+    .sort((p, q) => q.score - p.score).slice(0, n).sort((p, q) => p.i - q.i).map((p) => p.x);
+}
+const imagesOf = (a) => (a.media || []).filter((m) => m && m.type === "image" && safeUrl(m.url));
+
 // Same preview rule as the site: visitors who aren't signed in see the first ~40% of longer articles.
 // The static page shows exactly what a visitor sees, so search engines and readers get the same thing.
 function previewOf(body) {
@@ -140,7 +163,7 @@ function markdown(text) {
 // ---------------------------------------------------------------- data
 async function fetchArticles() {
   const all = [];
-  const select = "id,title,category,specialization,summary,body,source_url,is_bot,published_at,updated_at," +
+  const select = "id,title,category,specialization,summary,body,media,source_url,is_bot,published_at,updated_at," +
     "author:profiles(full_name,college,stream,specialization)";
   for (let from = 0; ; from += 1000) {
     const res = await fetch(`${SUPABASE_URL}/rest/v1/articles?select=${encodeURIComponent(select)}&status=eq.approved&order=published_at.desc`, {
@@ -155,9 +178,9 @@ async function fetchArticles() {
 
 // ---------------------------------------------------------------- templates
 const FONTS = `<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=Lora:ital,wght@0,400;0,500;0,600;1,400&family=Playfair+Display:ital,wght@0,600;0,700;0,800;1,600&display=swap">`;
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Poppins:wght@500;600;700;800&display=swap">`;
 
-function shell({ title, description, canonical, body, jsonld, ogType = "website", prefix = "../" }) {
+function shell({ title, description, canonical, body, jsonld, ogType = "website", prefix = "../", image }) {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -171,7 +194,7 @@ function shell({ title, description, canonical, body, jsonld, ogType = "website"
   <meta property="og:title" content="${esc(title)}">
   <meta property="og:description" content="${esc(description)}">
   <meta property="og:url" content="${esc(canonical)}">
-  <meta name="twitter:card" content="summary">
+  ${image ? `<meta property="og:image" content="${esc(image)}">\n  <meta name="twitter:card" content="summary_large_image">` : `<meta name="twitter:card" content="summary">`}
   <meta name="referrer" content="strict-origin-when-cross-origin">
   ${FONTS}
   <link rel="stylesheet" href="${prefix}styles.css">
@@ -205,7 +228,9 @@ const topicPath = (cat, spec) => `topics/${spec ? slug(spec) : slug(CAT_NAME[cat
 
 function listItem(a, prefix = "../") {
   const s = sourceInfo(a);
-  return `<article class="card">
+  const img = imagesOf(a)[0];
+  return `<article class="card${img ? " has-thumb" : ""}">
+      ${img ? `<a class="thumb" href="${prefix}${articlePath(a)}" tabindex="-1" aria-hidden="true"><img src="${esc(safeUrl(img.url))}" alt="" loading="lazy" referrerpolicy="no-referrer"></a>` : ""}
       <div class="who"><span>${esc(s.name)}</span>${!a.is_bot && a.author?.college ? `<span class="muted">· ${esc(a.author.college)}</span>` : ""}</div>
       <h2 dir="auto"><a href="${prefix}${articlePath(a)}">${esc(a.title)}</a></h2>
       ${a.summary ? `<p dir="auto">${esc(a.summary)}</p>` : ""}
@@ -216,7 +241,12 @@ function listItem(a, prefix = "../") {
 
 function articlePage(a, related) {
   const s = sourceInfo(a);
-  const pv = previewOf(a.body || "");
+  const { authors, body: text } = splitAuthors(a.body);
+  const pv = previewOf(text);
+  const images = imagesOf(a);
+  const cover = images[0];
+  const highlights = highlightsOf(text);
+  const journal = ((a.body || "").match(/\*Published in (.+?) \(MDPI\)/) || [])[1];
   const url = SITE + articlePath(a);
   const description = clip(plain(a.summary || a.body) || a.title, 158);
   const src = a.source_url && safeUrl(a.source_url);
@@ -233,7 +263,10 @@ function articlePage(a, related) {
     dateModified: a.updated_at || a.published_at,
     mainEntityOfPage: url,
     articleSection: a.specialization || CAT_NAME[a.category],
-    author: a.is_bot ? { "@type": "Organization", name: s.name } : { "@type": "Person", name: s.name },
+    author: a.is_bot
+      ? (authors ? authors.replace(/ et al\.$/, "").split(/,\s*/).map((name) => ({ "@type": "Person", name })) : { "@type": "Organization", name: s.name })
+      : { "@type": "Person", name: s.name },
+    ...(cover ? { image: [safeUrl(cover.url)] } : {}),
     publisher: { "@type": "Organization", name: SITE_NAME, url: SITE },
     ...(src && a.is_bot ? { isBasedOn: src } : {}),
     ...(pv.cut ? { isAccessibleForFree: false, hasPart: { "@type": "WebPageElement", isAccessibleForFree: false, cssSelector: ".members-only" } } : {}),
@@ -247,30 +280,60 @@ function articlePage(a, related) {
     ? `${s.label}${a.specialization ? ` · ${esc(a.specialization)}` : ""}`
     : a.author ? `${esc(a.author.specialization || a.author.stream || "")}${a.author.college ? ` · ${esc(a.author.college)}` : ""}` : "Former member";
 
+  const info = [
+    ["Type", s.label],
+    ["Field", esc(CAT_NAME[a.category])],
+    a.specialization && ["Topic", esc(a.specialization)],
+    ["Published", `<time datetime="${a.published_at}">${fmtDate(a.published_at)}</time>`],
+    ["Reading time", `${readMins(a)} min`],
+    a.is_bot && ["Source", esc(s.name)],
+    journal && ["Journal", esc(journal)],
+    a.is_bot && s.kind === "research" && ["Licence", `<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>`],
+  ].filter(Boolean);
+  const about = a.is_bot
+    ? (authors ? `<p><b>Authors</b><br>${esc(authors)}</p><p class="muted small">Summary of an open-access paper, shared with credit to its authors.</p>`
+      : `<p class="muted small">Summary of a story from <b>${esc(s.name)}</b>. The full story is on their site.</p>`)
+    : a.author ? `<p><b>${esc(a.author.full_name)}</b></p><p class="small">${esc(a.author.specialization || a.author.stream || "")}${a.author.college ? `<br>${esc(a.author.college)}` : ""}</p>`
+      : `<p class="muted small">Former member</p>`;
+  const figures = pv.cut ? [] : images.slice(1);
+
   const body = `<nav class="crumbs" aria-label="Breadcrumb">${crumbs.map(([n, u], i) => i === 0 ? `<a href="../">${esc(n)}</a>` : `<a href="../${u.slice(SITE.length)}">${esc(n)}</a>`).join(" › ")}</nav>
-    <article class="read">
-      <div class="meta"><span class="kindtag ${s.kind}">${s.label}</span><span class="tag ${a.category}">${esc(CAT_NAME[a.category])}</span>
-        ${a.specialization ? `<span class="spec">${esc(a.specialization)}</span>` : ""}</div>
-      <h1 dir="auto">${esc(a.title)}</h1>
-      ${a.summary && !(a.body || "").includes(a.summary) ? `<p class="lead" dir="auto">${esc(a.summary)}</p>` : ""}
-      <div class="byline"><div>
-        <div class="name">${esc(s.name)}</div>
-        <div class="sub">${sub} · ${readMins(a)} min read · <time datetime="${a.published_at}">${fmtDate(a.published_at)}</time></div>
-      </div></div>
-      <div class="prose" dir="auto">${markdown(pv.text)}</div>
-      ${pv.cut ? `<div class="gate-fade"></div>
-      <div class="gate-box members-only">
-        <h3>Keep reading for free</h3>
-        <p>Join ${esc(SITE_NAME)} to read the full article, comment and translate it into your language.</p>
-        <a class="btn big" href="../#/register">Join free</a> <a class="btn big ghost" href="${appLink}">Sign in &amp; read</a>
-      </div>` : `<div class="actions"><a class="btn ghost" href="${appLink}">Comment or translate on ${esc(SITE_NAME)} →</a></div>`}
-      ${src && !pv.cut ? `<div class="source-box"><span>${a.is_bot ? `From <b>${esc(s.name)}</b>` : "Reference"}</span>
-        <a class="btn small" href="${esc(src)}" target="_blank" rel="noopener nofollow">${s.kind === "research" ? "Read the full paper" : "Read the full story"} ↗</a></div>` : ""}
+    <article class="read wide">
+      <header class="read-head">
+        <div class="meta"><span class="kindtag ${s.kind}">${s.label}</span><span class="tag ${a.category}">${esc(CAT_NAME[a.category])}</span>
+          ${a.specialization ? `<span class="spec">${esc(a.specialization)}</span>` : ""}</div>
+        <h1 dir="auto">${esc(a.title)}</h1>
+        ${a.summary && !text.includes(a.summary.replace(/…$/, "")) ? `<p class="lead" dir="auto">${esc(a.summary)}</p>` : ""}
+        <div class="byline"><div>
+          <div class="name">${esc(s.name)}</div>
+          <div class="sub">${authors ? `By ${esc(authors)}<br>` : ""}${sub} · ${readMins(a)} min read · <time datetime="${a.published_at}">${fmtDate(a.published_at)}</time></div>
+        </div></div>
+      </header>
+      ${cover ? `<figure class="cover"><img src="${esc(safeUrl(cover.url))}" alt="${esc(cover.name || a.title)}" referrerpolicy="no-referrer"><figcaption>${esc(cover.name || "")}</figcaption></figure>` : ""}
+      <div class="read-grid">
+        <div class="read-main">
+          ${highlights.length ? `<section class="highlights"><h3>Key highlights</h3><ul>${highlights.map((h) => `<li dir="auto">${esc(h)}</li>`).join("")}</ul></section>` : ""}
+          <div class="prose" dir="auto">${markdown(pv.text)}</div>
+          ${pv.cut ? `<div class="gate-fade"></div>
+          <div class="gate-box members-only">
+            <h3>Keep reading for free</h3>
+            <p>Join ${esc(SITE_NAME)} to read the full article, see all photos, comment and translate it into your language.</p>
+            <a class="btn big" href="../#/register">Join free</a> <a class="btn big ghost" href="${appLink}">Sign in &amp; read</a>
+          </div>` : `<div class="actions"><a class="btn ghost" href="${appLink}">Comment or translate on ${esc(SITE_NAME)} →</a></div>`}
+          ${figures.length ? `<section class="media"><h3>Photos &amp; figures</h3>${figures.map((m) => `<figure><img src="${esc(safeUrl(m.url))}" alt="${esc(m.name || "")}" loading="lazy" referrerpolicy="no-referrer"><figcaption>${esc(m.name || "")}</figcaption></figure>`).join("")}</section>` : ""}
+          ${src && !pv.cut ? `<div class="source-box"><span>${a.is_bot ? `From <b>${esc(s.name)}</b>` : "Reference"}</span>
+            <a class="btn small" href="${esc(src)}" target="_blank" rel="noopener nofollow">${s.kind === "research" ? "Read the full paper" : "Read the full story"} ↗</a></div>` : ""}
+        </div>
+        <aside class="read-side">
+          <section class="side-box"><h4>${a.is_bot ? "About this paper" : "About the author"}</h4>${about}</section>
+          <section class="side-box"><h4>Article info</h4><dl class="facts">${info.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl></section>
+        </aside>
+      </div>
     </article>
     ${related.length ? `<section class="related"><h3 class="ornament">Related reading</h3>
-      <div class="list">${related.map((r) => listItem(r)).join("")}</div></section>` : ""}`;
+      <div class="related-grid">${related.map((r) => listItem(r)).join("")}</div></section>` : ""}`;
 
-  return shell({ title: `${a.title} | ${SITE_NAME}`, description, canonical: url, body, jsonld, ogType: "article" });
+  return shell({ title: `${a.title} | ${SITE_NAME}`, description, canonical: url, body, jsonld, ogType: "article", image: cover && safeUrl(cover.url) });
 }
 
 function listPage({ title, heading, intro, canonical, items, extra = "" }) {

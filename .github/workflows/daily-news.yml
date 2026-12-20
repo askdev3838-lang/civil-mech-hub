@@ -11,6 +11,10 @@ on:
       max_per_topic:
         description: "Items per specialization"
         default: "2"
+      backfill_images:
+        description: "Only add photos to articles already on the site (no new articles)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write           # only used for the weekly keep-alive commit below
@@ -37,6 +41,7 @@ jobs:
           BOT_AUTO_PUBLISH: "true"   # set to "false" to approve bot posts yourself
           BOT_MAX_AGE_DAYS: ${{ github.event.inputs.max_age_days || '3' }}
           BOT_MAX_PER_TOPIC: ${{ github.event.inputs.max_per_topic || '2' }}
+          BACKFILL: ${{ github.event.inputs.backfill_images == 'true' && '1' || '' }}
 
       # GitHub pauses scheduled workflows after 60 days without repository activity.
       # A tiny commit once a week keeps the bot running forever.

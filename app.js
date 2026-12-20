@@ -254,7 +254,7 @@ function renderMedia(list) {
       if (yt)
         return `<div class="embed"><iframe src="https://www.youtube-nocookie.com/embed/${yt}" title="${name}" loading="lazy" allowfullscreen></iframe></div>`;
       switch (m.type) {
-        case "image": return `<figure><img src="${u}" alt="${name}" loading="lazy"><figcaption>${name}</figcaption></figure>`;
+        case "image": return `<figure><a href="${u}" target="_blank" rel="noopener"><img src="${u}" alt="${name}" loading="lazy" referrerpolicy="no-referrer"></a><figcaption>${name}</figcaption></figure>`;
         case "video": return `<figure><video src="${u}" controls preload="metadata"></video><figcaption>${name}</figcaption></figure>`;
         case "audio": return `<figure><audio src="${u}" controls preload="metadata"></audio><figcaption>${name}</figcaption></figure>`;
         case "file":  return `<a class="attach" href="${u}" target="_blank" rel="noopener"><span class="kind">File</span>${name}</a>`;
@@ -262,7 +262,8 @@ function renderMedia(list) {
       }
     })
     .join("");
-  return `<section class="media"><h3>Media &amp; attachments</h3>${items}</section>`;
+  const photosOnly = list.every((m) => m.type === "image" && !youtubeId(m.url || ""));
+  return `<section class="media"><h3>${photosOnly ? "Photos &amp; figures" : "Media &amp; attachments"}</h3>${items}</section>`;
 }
 
 // ------------------------------------------------------------------ admin actions (shared)
@@ -312,6 +313,31 @@ function sourceInfo(a) {
 const kindLabel = (k) => ({ research: "Research paper", rnd: "R&D news", patent: "Patent & invention", member: "Article" })[k];
 const initials = (name) => (name || "?").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
 const readMins = (a) => Math.max(1, Math.round(((a.body || "") + " " + (a.summary || "")).split(/\s+/).length / 230));
+// Research papers from the bot start with "**Authors:** A, B, C et al." — shown in the byline instead
+function splitAuthors(body) {
+  const m = String(body || "").match(/^\*\*Authors:\*\*\s*(.+)\n+/);
+  // "**Abstract**" becomes a small heading, so the drop cap falls on the first real sentence
+  const rest = (m ? body.slice(m[0].length) : String(body || "")).replace(/^\*\*Abstract\*\*\s*\n/, "### Abstract\n");
+  return { authors: m ? m[1].trim() : "", body: rest };
+}
+// Key highlights: the sentences that carry results, numbers and findings (kept in step with bot/build_pages.mjs)
+const HL_WORDS = /\b(result|show|found|find|reveal|demonstrat|develop|propos|novel|new|improv|increas|reduc|decreas|enhanc|achiev|outperform|significant|efficien|first|enabl|conclu|lower|higher|faster|cheaper|stronger)\w*/gi;
+function highlightsOf(body) {
+  const text = String(body || "")
+    .replace(/^\*\*Authors:\*\*.*$/m, "").replace(/\*\*Abstract\*\*/g, "")
+    .replace(/^\*(Published in|Source:)[\s\S]*?\*\s*$/gm, "")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[#>*_`|]+/g, " ").replace(/\s+/g, " ").trim();
+  const sents = (text.match(/[^.!?]+(?:[.!?](?![\s"”’)]|$)[^.!?]*)*[.!?]+["”’)]?(?=\s|$)/g) || [])
+    .map((x) => x.trim()).filter((x) => x.length >= 50 && x.length <= 320);
+  if (sents.length < 4) return [];
+  const n = Math.min(4, Math.ceil(sents.length / 2));
+  return sents
+    .map((x, i) => ({ x, i, score: (/\d/.test(x) ? 2 : 0) + (/%|percent|times|fold/i.test(x) ? 1 : 0) + Math.min(3, (x.match(HL_WORDS) || []).length) + (i === 0 ? 1.5 : 0) }))
+    .sort((p, q) => q.score - p.score).slice(0, n).sort((p, q) => p.i - q.i).map((p) => p.x);
+}
+const isImage = (m) => m && m.type === "image" && safeUrl(m.url);
+
 // Safe text for a PostgREST or() filter
 const cleanQ = (q) => q.replace(/[%_,()*\\"]/g, " ").trim();
 
@@ -342,7 +368,9 @@ function previewOf(body) {
 // ------------------------------------------------------------------ pages
 function articleCard(a) {
   const s = sourceInfo(a);
-  return `<article class="card">
+  const img = (a.media || []).find(isImage);
+  return `<article class="card ${img ? "has-thumb" : ""}">
+    ${img ? `<a class="thumb" href="#/article/${a.id}" tabindex="-1" aria-hidden="true"><img src="${esc(safeUrl(img.url))}" alt="" loading="lazy" referrerpolicy="no-referrer"></a>` : ""}
     <div class="who">
       <span class="avatar sm ${a.is_bot ? "src" : ""}">${esc(initials(s.name))}</span>
       <span>${esc(s.name)}</span>
@@ -446,7 +474,7 @@ async function pageHome() {
 
   let query = sb
     .from("articles")
-    .select("id,title,summary,body,category,specialization,is_bot,source_url,published_at,author:profiles(full_name,college)", { count: "exact" })
+    .select("id,title,summary,body,category,specialization,is_bot,source_url,media,published_at,author:profiles(full_name,college)", { count: "exact" })
     .eq("status", "approved")
     .order("published_at", { ascending: false })
     .range(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE - 1);
@@ -499,52 +527,102 @@ async function pageArticle(id) {
       : "Former member";
   const src = a.source_url && safeUrl(a.source_url);
 
+  const { authors, body: text } = splitAuthors(a.body);
+  const images = (a.media || []).filter(isImage);
+  const cover = images[0];
+  const rest = (a.media || []).filter((m) => m !== cover);
+  const highlights = highlightsOf(text);
+  const when = fmtDate(a.published_at || a.created_at);
+
   // Visitors who aren't signed in see the first part of longer articles
   const gated = !state.session && a.status === "approved";
-  const pv = gated ? previewOf(a.body || "") : { text: a.body || "", cut: false };
+  const pv = gated ? previewOf(text) : { text, cut: false };
   a._shown = pv.text;
 
-  view(`<article class="read">
+  const info = [
+    ["Type", s.label],
+    ["Field", `${catLabel(a.category)} engineering`],
+    a.specialization && ["Topic", `<a href="#/?cat=${a.category}&spec=${encodeURIComponent(a.specialization)}">${esc(a.specialization)}</a>`],
+    ["Published", when],
+    ["Reading time", `${readMins(a)} min`],
+    a.is_bot && ["Source", esc(s.name)],
+    a.is_bot && (a.body || "").match(/\*Published in (.+?) \(MDPI\)/) && ["Journal", esc(a.body.match(/\*Published in (.+?) \(MDPI\)/)[1])],
+    a.is_bot && s.kind === "research" && ["Licence", `<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>`],
+  ].filter(Boolean);
+  const aboutAuthor = a.is_bot
+    ? (authors
+      ? `<p><b>Authors</b><br>${esc(authors)}</p><p class="muted small">Summary of an open-access paper, shared with credit to its authors.</p>`
+      : `<p class="muted small">Summary of a story from <b>${esc(s.name)}</b>. The full story is on their site.</p>`)
+    : a.author
+      ? `<p><b>${esc(a.author.full_name)}</b>${a.author.college_verified ? ` <span class="badge">✓ verified</span>` : ""}</p>
+         <p class="small">${esc(a.author.specialization || a.author.stream)}<br>${esc(a.author.college)}<br>Class of ${esc(a.author.year_of_passing)}</p>`
+      : `<p class="muted small">This member has left ${esc(CONFIG.SITE_NAME)}.</p>`;
+  const shareUrl = encodeURIComponent(location.href), shareText = encodeURIComponent(a.title);
+
+  view(`<article class="read wide">
     ${a.status === "pending" ? `<div class="notice">⏳ <b>Waiting for review.</b> Only you and the editors can see this page until it's approved.</div>` : ""}
     ${a.status === "rejected" ? `<div class="notice rejected"><b>Not published.</b>${a.review_note ? ` Reason: ${esc(a.review_note)}.` : ""} Edit the article and submit it again.</div>` : ""}
-    <div class="meta">
-      <span class="kindtag ${s.kind}">${s.label}</span>
-      <span class="tag ${a.category}">${catLabel(a.category)}</span>
-      ${a.specialization ? `<a class="spec" href="#/?cat=${a.category}&spec=${encodeURIComponent(a.specialization)}">${esc(a.specialization)}</a>` : ""}
-    </div>
-    <h1 id="t-title" dir="auto">${esc(a.title)}</h1>
-    ${a.summary && !(a.body || "").includes(a.summary) ? `<p class="lead" id="t-summary" dir="auto">${esc(a.summary)}</p>` : ""}
-    <div class="byline">
-      <span class="avatar ${a.is_bot ? "src" : ""}">${esc(initials(s.name))}</span>
-      <div>
-        <div class="name">${esc(s.name)}${!a.is_bot && a.author?.college_verified ? ` <span class="badge" title="College verified by the editors">✓ verified</span>` : ""}</div>
-        <div class="sub">${sub} · ${readMins(a)} min read · ${fmtDate(a.published_at || a.created_at)}</div>
+    <header class="read-head">
+      <div class="meta">
+        <span class="kindtag ${s.kind}">${s.label}</span>
+        <span class="tag ${a.category}">${catLabel(a.category)}</span>
+        ${a.specialization ? `<a class="spec" href="#/?cat=${a.category}&spec=${encodeURIComponent(a.specialization)}">${esc(a.specialization)}</a>` : ""}
       </div>
+      <h1 id="t-title" dir="auto">${esc(a.title)}</h1>
+      ${a.summary && !text.includes(a.summary.replace(/…$/, "")) ? `<p class="lead" id="t-summary" dir="auto">${esc(a.summary)}</p>` : ""}
+      <div class="byline">
+        <span class="avatar ${a.is_bot ? "src" : ""}">${esc(initials(s.name))}</span>
+        <div>
+          <div class="name">${esc(s.name)}${!a.is_bot && a.author?.college_verified ? ` <span class="badge" title="College verified by the editors">✓ verified</span>` : ""}</div>
+          <div class="sub">${authors ? `By ${esc(authors)}<br>` : ""}${sub} · ${readMins(a)} min read · ${when}</div>
+        </div>
+      </div>
+    </header>
+    ${cover ? `<figure class="cover"><img src="${esc(safeUrl(cover.url))}" alt="${esc(cover.name || a.title)}" referrerpolicy="no-referrer"><figcaption>${esc(cover.name || "")}</figcaption></figure>` : ""}
+    <div class="read-grid">
+      <div class="read-main">
+        ${highlights.length ? `<section class="highlights"><h3>Key highlights</h3><ul>${highlights.map((h) => `<li dir="auto">${esc(h)}</li>`).join("")}</ul></section>` : ""}
+        <div class="translate-bar">
+          <span>🌐 Read in</span>
+          <select id="t-lang" aria-label="Language to read in">${LANGUAGES.map(([c, n]) => `<option value="${c}" ${c === preferredLang() ? "selected" : ""}>${n}</option>`).join("")}</select>
+          <button class="btn small ghost" id="t-go" type="button">Translate</button>
+          <button class="btn small ghost" id="t-orig" type="button" hidden>Show original</button>
+          <span id="t-status" class="small"></span>
+        </div>
+        <div class="prose" id="t-body" dir="auto">${md(pv.text)}</div>
+        ${pv.cut ? `<div class="gate-fade"></div>
+          <div class="gate-box">
+            <h3>Keep reading for free</h3>
+            <p>Join CoreEngineers to read the full article, see all photos, comment and translate it into your language.</p>
+            <a class="btn big" href="#/register">Join free</a> <a class="btn big ghost" href="#/login">Sign in</a>
+          </div>` : renderMedia(rest)}
+        ${src && !pv.cut ? `<div class="source-box"><span>${a.is_bot ? `From <b>${esc(s.name)}</b>` : "Reference"}</span>
+          <a class="btn small" href="${esc(src)}" target="_blank" rel="noopener">${s.kind === "research" ? "Read the full paper" : "Read the full story"} ↗</a></div>` : ""}
+        <div class="actions">
+          ${mine && !a.is_bot ? `<a class="btn ghost" href="#/edit/${a.id}">Edit</a>` : ""}
+          ${isAdmin() && a.status !== "approved" ? `<button class="btn" data-act="approved">Approve &amp; publish</button>` : ""}
+          ${isAdmin() && a.status !== "rejected" ? `<button class="btn ghost" data-act="rejected">${a.status === "approved" ? "Unpublish" : "Reject"}</button>` : ""}
+          ${isAdmin() || mine ? `<button class="btn danger" data-act="delete">Delete</button>` : ""}
+        </div>
+        ${a.status === "approved" ? `<section class="comments" id="comments"><h3>Comments</h3><div id="comment-list"><p class="muted">Loading…</p></div></section>` : ""}
+      </div>
+      <aside class="read-side">
+        <section class="side-box"><h4>${a.is_bot ? "About this paper" : "About the author"}</h4>${aboutAuthor}</section>
+        <section class="side-box"><h4>Article info</h4><dl class="facts">${info.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl></section>
+        <section class="side-box"><h4>Share</h4><div class="share">
+          <a class="btn small ghost" href="https://wa.me/?text=${shareText}%20${shareUrl}" target="_blank" rel="noopener">WhatsApp</a>
+          <a class="btn small ghost" href="https://www.linkedin.com/sharing/share-offsite/?url=${shareUrl}" target="_blank" rel="noopener">LinkedIn</a>
+          <a class="btn small ghost" href="https://twitter.com/intent/tweet?url=${shareUrl}&text=${shareText}" target="_blank" rel="noopener">X</a>
+          <button class="btn small ghost" type="button" id="copy-link">Copy link</button>
+        </div></section>
+      </aside>
     </div>
-    <div class="translate-bar">
-      <span>🌐 Read in</span>
-      <select id="t-lang" aria-label="Language to read in">${LANGUAGES.map(([c, n]) => `<option value="${c}" ${c === preferredLang() ? "selected" : ""}>${n}</option>`).join("")}</select>
-      <button class="btn small ghost" id="t-go" type="button">Translate</button>
-      <button class="btn small ghost" id="t-orig" type="button" hidden>Show original</button>
-      <span id="t-status" class="small"></span>
-    </div>
-    <div class="prose" id="t-body" dir="auto">${md(pv.text)}</div>
-    ${pv.cut ? `<div class="gate-fade"></div>
-      <div class="gate-box">
-        <h3>Keep reading for free</h3>
-        <p>Join CoreEngineers to read the full article, comment and translate it into your language.</p>
-        <a class="btn big" href="#/register">Join free</a> <a class="btn big ghost" href="#/login">Sign in</a>
-      </div>` : renderMedia(a.media)}
-    ${src && !pv.cut ? `<div class="source-box"><span>${a.is_bot ? `From <b>${esc(s.name)}</b>` : "Reference"}</span>
-      <a class="btn small" href="${esc(src)}" target="_blank" rel="noopener">${s.kind === "research" ? "Read the full paper" : "Read the full story"} ↗</a></div>` : ""}
-    <div class="actions">
-      ${mine && !a.is_bot ? `<a class="btn ghost" href="#/edit/${a.id}">Edit</a>` : ""}
-      ${isAdmin() && a.status !== "approved" ? `<button class="btn" data-act="approved">Approve &amp; publish</button>` : ""}
-      ${isAdmin() && a.status !== "rejected" ? `<button class="btn ghost" data-act="rejected">${a.status === "approved" ? "Unpublish" : "Reject"}</button>` : ""}
-      ${isAdmin() || mine ? `<button class="btn danger" data-act="delete">Delete</button>` : ""}
-    </div>
-    ${a.status === "approved" ? `<section class="comments" id="comments"><h3>Comments</h3><div id="comment-list"><p class="muted">Loading…</p></div></section>` : ""}
+    ${a.status === "approved" ? `<section class="related" id="related"></section>` : ""}
   </article>`);
+  document.getElementById("copy-link").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(location.href); toast("Link copied"); } catch { toast("Couldn't copy, please copy the address bar", "error"); }
+  });
+  if (a.status === "approved") loadRelated(a);
   if (a.status === "approved") loadComments(a.id);
   setupTranslate(a);
 
@@ -555,6 +633,21 @@ async function pageArticle(id) {
       else if (await setStatus(a.id, act)) pageArticle(a.id);
     })
   );
+}
+
+async function loadRelated(a) {
+  const box = document.getElementById("related");
+  const cols = "id,title,summary,body,category,specialization,published_at,is_bot,source_url,media,author:profiles(full_name,college)";
+  let q = sb.from("articles").select(cols).eq("status", "approved").eq("category", a.category).neq("id", a.id)
+    .order("published_at", { ascending: false }).limit(4);
+  if (a.specialization) q = q.eq("specialization", a.specialization);
+  let { data } = await q;
+  if ((data || []).length < 2 && a.specialization) // few in this topic: fill from the whole field
+    ({ data } = await sb.from("articles").select(cols).eq("status", "approved").eq("category", a.category).neq("id", a.id)
+      .order("published_at", { ascending: false }).limit(4));
+  if (!box || !data?.length) return;
+  box.innerHTML = `<h3 class="ornament">More in ${esc(a.specialization || catLabel(a.category) + " engineering")}</h3>
+    <div class="related-grid">${data.map(articleCard).join("")}</div>`;
 }
 
 // ------------------------------------------------------------------ translation (read in any language)

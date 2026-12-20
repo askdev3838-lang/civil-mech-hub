@@ -17,6 +17,11 @@
  *   BOT_MAX_AGE_DAYS   how far back to look (default 3)
  *   BOT_MAX_PER_TOPIC  items per specialization per run (default 2)
  *   DRY_RUN=1          print what would be posted, post nothing
+ *   BACKFILL=1         instead of collecting news, add photos to published bot items that have none
+ *
+ * Photos: research papers get up to 3 figures from the paper itself (MDPI, CC BY 4.0, credited);
+ * news items get the cover photo the source publishes for link previews (credited to the source).
+ * Images are linked from the source, not copied.
  */
 
 const MAX_AGE_DAYS = Number(process.env.BOT_MAX_AGE_DAYS || 3);
@@ -151,17 +156,52 @@ function parseFeed(xml) {
       source: strip(tag(it, "source")),
       journal: strip(tag(it, "dc:source")),
       authors: [...it.matchAll(/<dc:creator>([\s\S]*?)<\/dc:creator>/g)].map((x) => strip(x[1])),
+      image: decode((it.match(/<media:(?:content|thumbnail)[^>]*url="([^"]+)"/) || it.match(/<enclosure[^>]*url="([^"]+\.(?:jpe?g|png|webp)[^"]*)"/i) || [])[1] || ""),
     });
   }
   return out;
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const UA = { "User-Agent": "Mozilla/5.0 (compatible; CoreEngineersBot/2.0)" };
 async function get(url) {
   if (url.includes("news.google.com")) await sleep(3000);
-  const r = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0 (compatible; CoreEngineersBot/2.0)" }, signal: AbortSignal.timeout(30000) });
+  const r = await fetch(url, { headers: UA, signal: AbortSignal.timeout(30000) });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return r.text();
+}
+
+// ---------------------------------------------------------------- photos
+const httpsUrl = (u) => { try { const x = new URL(u); return x.protocol === "https:" ? x.href : null; } catch { return null; } };
+const attr = (s) => decode(s || "").replace(/\s+/g, " ").trim();
+
+/** Up to 3 photos for an item: [{type:"image", url, name}], name is the caption with credit. */
+async function findImages(link, { kind, sourceName, journal, feedImage }) {
+  const out = [];
+  const add = (url, name) => { url = httpsUrl(url); if (url && !out.some((m) => m.url === url)) out.push({ type: "image", url, name: name.slice(0, 300) }); };
+  if (feedImage) add(feedImage, `Image: ${sourceName}`);
+  if (out.length || /news\.google\.com|ipwatchdog\.com/.test(link)) return out; // these block bots
+  let html;
+  try {
+    const r = await fetch(link, { headers: UA, signal: AbortSignal.timeout(20000) });
+    if (!r.ok) return out;
+    html = (await r.text()).slice(0, 3_000_000);
+  } catch { return out; }
+
+  if (kind === "research" && /mdpi\.com/.test(link)) {
+    // Figures of open-access papers (CC BY 4.0): <img data-large="…-g001.png" … alt="caption">
+    for (const m of html.matchAll(/<img[^>]*?data-large="(https:\/\/mdpi-res\.com\/[^"]+?-g\d{3}\.(?:png|jpe?g))"[^>]*?alt="([^"]*)"/gi)) {
+      if (out.length >= 3) break;
+      const n = (m[1].match(/-g0*(\d+)\./) || [])[1];
+      const cap = attr(m[2]);
+      add(m[1], `Figure ${n}${cap ? `. ${cap.length > 220 ? cap.slice(0, 217).replace(/\s+\S*$/, "") + "…" : cap}` : ""} (from the paper in ${journal || "MDPI"}, CC BY 4.0)`);
+    }
+    return out;
+  }
+  const og = html.match(/<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image)["'][^>]*>/i);
+  const url = og && (og[0].match(/content=["']([^"']+)["']/i) || [])[1];
+  if (url && !/logo|favicon|default|placeholder/i.test(url)) add(attr(url), `Image: ${sourceName}`);
+  return out;
 }
 
 // ---------------------------------------------------------------- build rows
@@ -188,6 +228,7 @@ function toRow(src, it, cls) {
     summary,
     body: body.trim(),
     media: [],
+    _img: { kind: src.kind, sourceName, journal: it.journal || (src.name || "").replace(/^MDPI /, ""), feedImage: it.image },
     source_url: it.link,
     is_bot: true,
     author_id: null,
@@ -205,6 +246,36 @@ async function postRows(rows) {
   const t = await r.text();
   if (!r.ok) throw new Error(`Supabase error ${r.status}: ${t}`);
   return JSON.parse(t || "[]").length;
+}
+
+// ---------------------------------------------------------------- backfill: photos for items already on the site
+if (process.env.BACKFILL) {
+  const base = (process.env.SUPABASE_URL || "").replace(/\/$/, "");
+  const key = process.env.SUPABASE_SERVICE_KEY || "";
+  if (!base || !key) { console.error("Missing SUPABASE_URL or SUPABASE_SERVICE_KEY"); process.exit(1); }
+  const headers = { apikey: key, "Content-Type": "application/json" };
+  if (!key.startsWith("sb_")) headers.Authorization = `Bearer ${key}`;
+  const r = await fetch(`${base}/rest/v1/articles?select=id,title,body,source_url&is_bot=eq.true&media=eq.%5B%5D&order=id.desc&limit=500`, { headers });
+  if (!r.ok) { console.error(`Supabase error ${r.status}: ${await r.text()}`); process.exit(1); }
+  const list = await r.json();
+  console.log(`${list.length} bot items without photos`);
+  let done = 0;
+  for (const a of list) {
+    const link = a.source_url || "";
+    const research = /mdpi\.com/.test(link);
+    const sourceName = (link.match(/sciencedaily|techxplore|news\.mit|ethz|nist/) && { sciencedaily: "ScienceDaily", techxplore: "Tech Xplore", "news.mit": "MIT News", ethz: "ETH Zürich", nist: "NIST" }[link.match(/sciencedaily|techxplore|news\.mit|ethz|nist/)[0]])
+      || ((a.body || "").match(/\*Source: ([^.*]+)\./) || [])[1] || "the source";
+    const journal = ((a.body || "").match(/\*Published in (.+?) \(MDPI\)/) || [])[1];
+    const media = await findImages(link, { kind: research ? "research" : "rnd", sourceName, journal });
+    if (!media.length) { console.log(`  -  #${a.id} no photo  ${a.title.slice(0, 70)}`); continue; }
+    if (DRY_RUN) { console.log(`  +  #${a.id} ${media.length} photo(s)  ${a.title.slice(0, 70)}`); done++; continue; }
+    const u = await fetch(`${base}/rest/v1/articles?id=eq.${a.id}`, { method: "PATCH", headers, body: JSON.stringify({ media }) });
+    if (u.ok) { done++; console.log(`  +  #${a.id} ${media.length} photo(s)  ${a.title.slice(0, 70)}`); }
+    else console.log(`  !  #${a.id} ${u.status} ${await u.text()}`);
+    await sleep(500);
+  }
+  console.log(`\nDone: photos added to ${done} items${DRY_RUN ? " (DRY_RUN, nothing saved)" : ""}.`);
+  process.exit(0);
 }
 
 // ---------------------------------------------------------------- main
@@ -260,8 +331,13 @@ for (const [key, list] of buckets) {
   }
 }
 
+// Photos, a few pages at a time
+for (let i = 0; i < rows.length; i += 4)
+  await Promise.all(rows.slice(i, i + 4).map(async (r) => { r.media = await findImages(r.source_url, r._img); }));
+for (const r of rows) delete r._img;
+
 console.log(`\nSelected ${rows.length} items:`);
-for (const r of rows) console.log(`  [${r.category}/${r.specialization || "general"}] ${r.title.slice(0, 90)}`);
+for (const r of rows) console.log(`  [${r.category}/${r.specialization || "general"}] ${r.media.length ? `(${r.media.length} photo) ` : ""}${r.title.slice(0, 90)}`);
 
 if (!rows.length) { console.log("Nothing new."); process.exit(0); }
 if (DRY_RUN) { console.log("\nDRY_RUN: nothing posted."); process.exit(0); }
