@@ -197,13 +197,14 @@ function shell({ title, description, canonical, body, jsonld, ogType = "website"
   ${image ? `<meta property="og:image" content="${esc(image)}">\n  <meta name="twitter:card" content="summary_large_image">` : `<meta name="twitter:card" content="summary">`}
   <meta name="referrer" content="strict-origin-when-cross-origin">
   ${FONTS}
+  <link rel="icon" href="${prefix}favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="${prefix}styles.css">
   ${jsonld ? `<script type="application/ld+json">${JSON.stringify(jsonld).replace(/</g, "\\u003c")}</script>` : ""}
 </head>
 <body class="static">
   <header class="site-header">
     <div class="header-row">
-      <a href="${prefix}" class="brand"><span class="mark">CE</span><span id="site-name">${esc(SITE_NAME)}</span></a>
+      <a href="${prefix}" class="brand"><img class="logo" src="${prefix}favicon.svg" alt="" width="34" height="34"><span id="site-name">${esc(SITE_NAME)}</span></a>
       <nav class="nav">
         <a href="${prefix}a/">All articles</a>
         <a href="${prefix}#/login">Sign in</a>

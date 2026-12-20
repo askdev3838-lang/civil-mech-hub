@@ -804,17 +804,35 @@ async function loadComments(articleId) {
     });
 }
 
+function authCard(title, sub, form, foot = "") {
+  return `<div class="auth-wrap"><div class="auth-card">
+    <div class="auth-logo"><img class="logo" src="favicon.svg" alt="" width="48" height="48"></div>
+    <h1>${title}</h1>
+    ${sub ? `<p class="auth-sub">${sub}</p>` : ""}
+    ${form}
+    ${foot ? `<div class="auth-foot">${foot}</div>` : ""}
+  </div></div>`;
+}
+const pwField = (name, label, ac, extra = "") => `<label><span class="lbl-row"><span>${label}</span>${extra}</span>
+  <span class="pw"><input name="${name}" type="password" minlength="${ac === "new-password" ? 8 : 1}" required autocomplete="${ac}">
+  <button type="button" class="linkish pw-toggle" data-pw>Show</button></span></label>`;
+function wirePwToggles(root = app) {
+  root.querySelectorAll("[data-pw]").forEach((b) => b.addEventListener("click", () => {
+    const i = b.previousElementSibling; const show = i.type === "password";
+    i.type = show ? "text" : "password"; b.textContent = show ? "Hide" : "Show";
+  }));
+}
+
 function pageLogin() {
   if (state.session) { location.hash = "#/"; return; }
-  view(`<div class="auth">
-    <h1>Sign in</h1>
-    <form id="f" class="form">
-      <label>Email<input name="email" type="email" required autocomplete="email"></label>
-      <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
-      <button class="btn" type="submit">Sign in</button>
-    </form>
-    <p class="muted"><a href="#/forgot">Forgot password?</a> · New here? <a href="#/register">Create an account</a></p>
-  </div>`);
+  view(authCard("Welcome back", "Sign in to read full articles, write and join the discussion.",
+    `<form id="f" class="form">
+      <label>Email<input name="email" type="email" required autocomplete="email" placeholder="you@example.com"></label>
+      ${pwField("password", "Password", "current-password", `<a class="small" href="#/forgot">Forgot password?</a>`)}
+      <button class="btn big block" type="submit">Sign in</button>
+    </form>`,
+    `New to ${esc(CONFIG.SITE_NAME)}? <a href="#/register">Create a free account</a>`));
+  wirePwToggles();
   const loginForm = document.getElementById("f");
   const cap = captcha(loginForm);
   onSubmit(loginForm, async (d) => {
@@ -828,13 +846,12 @@ function pageLogin() {
 }
 
 function pageForgot() {
-  view(`<div class="auth">
-    <h1>Reset password</h1>
-    <form id="f" class="form">
-      <label>Email<input name="email" type="email" required autocomplete="email"></label>
-      <button class="btn" type="submit">Send reset link</button>
-    </form>
-  </div>`);
+  view(authCard("Reset your password", "Enter your account e-mail and we'll send you a link to choose a new password.",
+    `<form id="f" class="form">
+      <label>Email<input name="email" type="email" required autocomplete="email" placeholder="you@example.com"></label>
+      <button class="btn big block" type="submit">Send reset link</button>
+    </form>`,
+    `Remembered it? <a href="#/login">Back to sign in</a>`));
   const forgotForm = document.getElementById("f");
   const cap = captcha(forgotForm);
   onSubmit(forgotForm, async (d) => {
@@ -848,13 +865,12 @@ function pageForgot() {
 
 function pageReset() {
   if (!state.session) return needLogin();
-  view(`<div class="auth">
-    <h1>Choose a new password</h1>
-    <form id="f" class="form">
-      <label>New password<input name="password" type="password" minlength="8" required autocomplete="new-password"></label>
-      <button class="btn" type="submit">Save password</button>
-    </form>
-  </div>`);
+  view(authCard("Choose a new password", "Use 8 or more characters with a mix of letters, numbers and symbols.",
+    `<form id="f" class="form">
+      ${pwField("password", "New password", "new-password")}
+      <button class="btn big block" type="submit">Save password</button>
+    </form>`));
+  wirePwToggles();
   onSubmit(document.getElementById("f"), async (d) => {
     const { error } = await sb.auth.updateUser({ password: d.password });
     if (error) throw error;
@@ -871,7 +887,7 @@ async function pageRegister() {
 
   view(`<div class="signup">
     <aside class="signup-side">
-      <div class="signup-brand"><span class="mark">CE</span> ${esc(CONFIG.SITE_NAME)}</div>
+      <div class="signup-brand"><img class="logo" src="favicon.svg" alt="" width="40" height="40"> ${esc(CONFIG.SITE_NAME)}</div>
       <h1>Join the engineering community</h1>
       <p class="lede">Free for civil and mechanical engineering students, graduates and professionals.</p>
       <ul class="perks">
