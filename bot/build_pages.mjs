@@ -19,7 +19,7 @@ import path from "node:path";
 
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ROOT = process.env.OUT_DIR ? path.resolve(process.env.OUT_DIR) : SRC;
-const SITE = (process.env.SITE_URL || "https://askdev3838-lang.github.io/civil-mech-hub/").replace(/\/?$/, "/");
+const SITE = (process.env.SITE_URL || "https://coreengineerslab.com/").replace(/\/?$/, "/");
 
 // Read the public URL and key from config.js so there is only one place to change them.
 const configText = await readFile(path.join(SRC, "config.js"), "utf8");

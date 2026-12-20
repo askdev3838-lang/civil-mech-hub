@@ -1,6 +1,6 @@
 # CoreEngineers
 
-**Live site:** <https://askdev3838-lang.github.io/civil-mech-hub/>
+**Live site:** <https://coreengineerslab.com/>
 
 A free site where students and engineers publish articles on **civil and mechanical engineering** and their specializations,
 such as structural, geotechnical, transportation, thermal, manufacturing and more. Every article is reviewed before it's published.
