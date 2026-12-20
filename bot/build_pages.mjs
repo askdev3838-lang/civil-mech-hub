@@ -224,8 +224,8 @@ ${body}
 `;
 }
 
-const articlePath = (a) => `a/${a.id}-${slug(a.title)}.html`;
-const topicPath = (cat, spec) => `topics/${spec ? slug(spec) : slug(CAT_NAME[cat])}.html`;
+const articlePath = (a) => `a/${a.id}-${slug(a.title)}`;  // served without .html (Cloudflare Pages); file on disk adds it
+const topicPath = (cat, spec) => `topics/${spec ? slug(spec) : slug(CAT_NAME[cat])}`;
 
 function listItem(a, prefix = "../") {
   const s = sourceInfo(a);
@@ -361,7 +361,7 @@ const urls = [{ loc: SITE, lastmod: articles[0]?.published_at }, { loc: SITE + "
 for (const a of articles) {
   const sameSpec = articles.filter((r) => r.id !== a.id && r.category === a.category && a.specialization && r.specialization === a.specialization);
   const sameCat = articles.filter((r) => r.id !== a.id && r.category === a.category && !sameSpec.includes(r));
-  await writeFile(path.join(ROOT, articlePath(a)), articlePage(a, [...sameSpec, ...sameCat].slice(0, 5)));
+  await writeFile(path.join(ROOT, articlePath(a) + ".html"), articlePage(a, [...sameSpec, ...sameCat].slice(0, 5)));
   urls.push({ loc: SITE + articlePath(a), lastmod: a.updated_at || a.published_at });
 }
 
@@ -369,7 +369,7 @@ const topicLinks = (cat) => `<div class="chips">${SPECIALIZATIONS[cat].map((s) =
 for (const cat of Object.keys(SPECIALIZATIONS)) {
   const inCat = articles.filter((a) => a.category === cat);
   const name = CAT_NAME[cat];
-  await writeFile(path.join(ROOT, topicPath(cat)), listPage({
+  await writeFile(path.join(ROOT, topicPath(cat) + ".html"), listPage({
     title: `${name} articles, research and news | ${SITE_NAME}`,
     heading: `${name}`,
     intro: `Articles, research summaries and R&D news in ${name.toLowerCase()}, written by students and engineers and reviewed before publishing.`,
@@ -378,7 +378,7 @@ for (const cat of Object.keys(SPECIALIZATIONS)) {
   urls.push({ loc: SITE + topicPath(cat), lastmod: inCat[0]?.published_at });
   for (const spec of SPECIALIZATIONS[cat]) {
     const items = inCat.filter((a) => a.specialization === spec);
-    await writeFile(path.join(ROOT, topicPath(cat, spec)), listPage({
+    await writeFile(path.join(ROOT, topicPath(cat, spec) + ".html"), listPage({
       title: `${spec} articles and research | ${SITE_NAME}`,
       heading: spec,
       intro: `${spec} (${name.toLowerCase()}): member articles, open-access research summaries and the latest R&D news.`,
