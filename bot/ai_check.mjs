@@ -12,8 +12,15 @@
  * Environment: GITHUB_TOKEN (set by Actions), AI_MODEL (default openai/gpt-4.1-mini), AI_CHECK=off to skip.
  */
 
-const ENDPOINT = "https://models.github.ai/inference/chat/completions";
-const MODEL = process.env.AI_MODEL || "openai/gpt-4.1-mini";
+// Where to ask, in order. If one answers with something unusable (seen: 200 with a plain "OK" body),
+// the next one is tried; the first that works is kept for the rest of the run.
+const GH = "https://models.github.ai/inference/chat/completions";
+const ROUTES = [
+  { url: GH, model: process.env.AI_MODEL || "openai/gpt-4.1-mini" },
+  { url: GH, model: "openai/gpt-4o-mini" },
+  { url: "https://models.inference.ai.azure.com/chat/completions", model: "gpt-4o-mini" }, // older GitHub Models address
+];
+let route = 0;
 const BATCH = 15;
 
 const SYSTEM = (specs) => `You are the editor of CoreEngineers, a website ONLY for civil engineering and mechanical engineering.
@@ -43,33 +50,40 @@ Answer with JSON only: {"results":[{"n":<number>,"keep":true|false,"category":"c
 Include every item exactly once.`;
 
 async function callModel(messages, token) {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const r = await fetch(ENDPOINT, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ model: MODEL, messages, temperature: 0, max_tokens: 3000, response_format: { type: "json_object" } }),
-      signal: AbortSignal.timeout(90000),
-    });
+  let rateWaits = 0;
+  for (let tries = 0; tries < ROUTES.length + 2; tries++) {
+    const { url, model } = ROUTES[route];
+    let r, text;
+    try {
+      r = await fetch(url, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json", "X-GitHub-Api-Version": "2022-11-28" },
+        body: JSON.stringify({ model, messages, temperature: 0, max_tokens: 3000, response_format: { type: "json_object" } }),
+        signal: AbortSignal.timeout(90000),
+      });
+      text = await r.text();
+    } catch (e) { text = ""; r = { status: 0, ok: false, headers: new Headers(), err: e.message }; }
     if (r.status === 429) {
-      const wait = Math.min(65, Number(r.headers.get("retry-after")) || 20 * (attempt + 1));
-      if (wait > 60 && attempt) throw new Error("rate limited");
+      const wait = Math.min(65, Number(r.headers.get("retry-after")) || 20 * (rateWaits + 1));
+      if (rateWaits++ >= 2) throw new Error("rate limited");
       console.log(`  AI check: rate limited, waiting ${wait}s`);
       await new Promise((res) => setTimeout(res, wait * 1000));
+      tries--;
       continue;
     }
-    const text = await r.text();
-    if (!r.ok) throw new Error(`HTTP ${r.status} ${text.slice(0, 200)}`);
-    // Now and then the service answers 200 with a non-JSON body (seen: plain "OK"). Retry those.
-    try {
-      const content = JSON.parse(text).choices?.[0]?.message?.content || "";
-      const m = content.match(/\{[\s\S]*\}/);
-      return JSON.parse(m ? m[0] : content);
-    } catch {
-      console.log(`  AI check: unreadable reply (${JSON.stringify(text.slice(0, 120))}), retrying`);
-      await new Promise((res) => setTimeout(res, 5000 * (attempt + 1)));
+    if (r.ok) {
+      try {
+        const content = JSON.parse(text).choices?.[0]?.message?.content || "";
+        const m = content.match(/\{[\s\S]*\}/);
+        return JSON.parse(m ? m[0] : content);
+      } catch { /* unusable reply: try the next route */ }
     }
+    console.log(`  AI check: ${new URL(url).host} ${model} answered ${r.status || r.err} ${r.headers.get("content-type") || ""} ${JSON.stringify((text || "").slice(0, 120))}`);
+    if (r.status === 401 || r.status === 403) throw new Error(`HTTP ${r.status} (is \`models: read\` in the workflow permissions?)`);
+    route = (route + 1) % ROUTES.length;
+    await new Promise((res) => setTimeout(res, 3000));
   }
-  throw new Error("no usable reply after 3 tries");
+  throw new Error("no usable reply");
 }
 
 /**
