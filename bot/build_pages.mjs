@@ -179,7 +179,7 @@ function markdown(text) {
 async function fetchArticles() {
   const all = [];
   const select = "id,title,category,specialization,summary,body,media,source_url,is_bot,published_at,updated_at,author_id," +
-    "author:profiles(full_name,college,stream,specialization,avatar_url)";
+    "author:profiles!articles_author_id_fkey(full_name,college,stream,specialization,avatar_url)";
   for (let from = 0; ; from += 1000) {
     const res = await fetch(`${SUPABASE_URL}/rest/v1/articles?select=${encodeURIComponent(select)}&status=eq.approved&order=published_at.desc`, {
       headers: { apikey: ANON_KEY, Authorization: `Bearer ${ANON_KEY}`, Range: `${from}-${from + 999}` },

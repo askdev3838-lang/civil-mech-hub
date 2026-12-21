@@ -641,7 +641,7 @@ async function pageHome() {
   const build = (mode) => {
     let query = sb
       .from("articles")
-      .select("id,title,summary,body,category,specialization,is_bot,source_url,media,published_at,author_id,author:profiles(full_name,college,avatar_url)", { count: "exact" })
+      .select("id,title,summary,body,category,specialization,is_bot,source_url,media,published_at,author_id,author:profiles!articles_author_id_fkey(full_name,college,avatar_url)", { count: "exact" })
       .eq("status", "approved")
       .order("published_at", { ascending: false })
       .range(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE - 1);
@@ -699,7 +699,7 @@ async function pageArticle(id) {
   view(`<p class="muted">Loading…</p>`);
   const { data: a, error } = await sb
     .from("articles")
-    .select("*, author:profiles(full_name,college,stream,specialization,year_of_passing,college_verified,avatar_url,headline)")
+    .select("*, author:profiles!articles_author_id_fkey(full_name,college,stream,specialization,year_of_passing,college_verified,avatar_url,headline)")
     .eq("id", id)
     .maybeSingle();
   if (error) throw error;
@@ -832,7 +832,7 @@ async function pageArticle(id) {
 
 async function loadRelated(a) {
   const box = document.getElementById("related");
-  const cols = "id,title,summary,body,category,specialization,published_at,is_bot,source_url,media,author:profiles(full_name,college)";
+  const cols = "id,title,summary,body,category,specialization,published_at,is_bot,source_url,media,author:profiles!articles_author_id_fkey(full_name,college)";
   let q = sb.from("articles").select(cols).eq("status", "approved").eq("category", a.category).neq("id", a.id)
     .order("published_at", { ascending: false }).limit(4);
   if (a.specialization) q = q.eq("specialization", a.specialization);
@@ -2267,7 +2267,7 @@ async function pageAdminArticles() {
 async function adminArticleList(box, { status, src = "", q = "", limit, bulk = false }, reload) {
   let query = sb
     .from("articles")
-    .select("id,title,category,specialization,status,is_bot,source_url,created_at,author:profiles(full_name,college,college_verified)", { count: "exact" })
+    .select("id,title,category,specialization,status,is_bot,source_url,created_at,author:profiles!articles_author_id_fkey(full_name,college,college_verified)", { count: "exact" })
     .eq("status", status)
     .order("created_at", { ascending: status === "pending" })
     .limit(limit);
@@ -2452,7 +2452,7 @@ async function pageProfile(id) {
   const [{ data: p, error }, { data: arts }] = await Promise.all([
     sb.from("profiles").select("*").eq("id", id).maybeSingle(),
     sb.from("articles")
-      .select("id,title,summary,body,category,specialization,is_bot,source_url,media,published_at,author_id,author:profiles(full_name,college,avatar_url)")
+      .select("id,title,summary,body,category,specialization,is_bot,source_url,media,published_at,author_id,author:profiles!articles_author_id_fkey(full_name,college,avatar_url)")
       .eq("author_id", id).eq("status", "approved").order("published_at", { ascending: false }).limit(60),
   ]);
   if (error) throw error;
