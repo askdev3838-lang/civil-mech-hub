@@ -59,10 +59,17 @@ async function callModel(messages, token) {
     }
     const text = await r.text();
     if (!r.ok) throw new Error(`HTTP ${r.status} ${text.slice(0, 200)}`);
-    const content = JSON.parse(text).choices?.[0]?.message?.content || "";
-    return JSON.parse(content.replace(/^```(?:json)?\s*|\s*```$/g, ""));
+    // Now and then the service answers 200 with a non-JSON body (seen: plain "OK"). Retry those.
+    try {
+      const content = JSON.parse(text).choices?.[0]?.message?.content || "";
+      const m = content.match(/\{[\s\S]*\}/);
+      return JSON.parse(m ? m[0] : content);
+    } catch {
+      console.log(`  AI check: unreadable reply (${JSON.stringify(text.slice(0, 120))}), retrying`);
+      await new Promise((res) => setTimeout(res, 5000 * (attempt + 1)));
+    }
   }
-  throw new Error("rate limited");
+  throw new Error("no usable reply after 3 tries");
 }
 
 /**
@@ -75,24 +82,29 @@ export async function aiReview(items, specs) {
   if (!token) { console.log("AI check: no GITHUB_TOKEN, skipped"); return null; }
   const valid = new Set([...specs.civil, ...specs.mechanical]);
   const out = new Map();
-  try {
-    for (let i = 0; i < items.length; i += BATCH) {
-      const part = items.slice(i, i + BATCH);
-      const list = part.map((it, j) =>
-        `${i + j + 1}. TITLE: ${it.title}\n   TEXT: ${(it.text || "").replace(/\s+/g, " ").slice(0, 450)}\n   GUESS: ${it.category}/${it.specialization || "general"}`).join("\n");
-      const res = await callModel([{ role: "system", content: SYSTEM(specs) }, { role: "user", content: list }], token);
-      for (const x of res.results || []) {
-        const n = Number(x.n) - 1;
-        if (!(n >= i && n < i + part.length)) continue;
-        const category = x.category === "civil" || x.category === "mechanical" ? x.category : null;
-        const spec = valid.has(x.specialization) && specs[category]?.includes(x.specialization) ? x.specialization : null;
-        out.set(n, { keep: !!x.keep && !!category, category, specialization: spec, reason: String(x.reason || "").slice(0, 120) });
-      }
-      if (i + BATCH < items.length) await new Promise((res) => setTimeout(res, 4500)); // stay under 15 requests a minute
+  let failedInRow = 0;
+  for (let i = 0; i < items.length; i += BATCH) {
+    const part = items.slice(i, i + BATCH);
+    const list = part.map((it, j) =>
+      `${i + j + 1}. TITLE: ${it.title}\n   TEXT: ${(it.text || "").replace(/\s+/g, " ").slice(0, 450)}\n   GUESS: ${it.category}/${it.specialization || "general"}`).join("\n");
+    let res;
+    try {
+      res = await callModel([{ role: "system", content: SYSTEM(specs) }, { role: "user", content: list }], token);
+      failedInRow = 0;
+    } catch (e) {
+      // One bad batch only leaves those items without a verdict (callers treat that safely).
+      console.log(`  AI check: items ${i + 1}-${i + part.length} skipped (${e.message})`);
+      if (++failedInRow >= 2) { console.log("AI check unavailable (2 batches in a row failed)"); break; }
+      continue;
     }
-  } catch (e) {
-    console.log(`AI check unavailable (${e.message})`);
-    return out.size ? out : null;
+    for (const x of res.results || []) {
+      const n = Number(x.n) - 1;
+      if (!(n >= i && n < i + part.length)) continue;
+      const category = x.category === "civil" || x.category === "mechanical" ? x.category : null;
+      const spec = valid.has(x.specialization) && specs[category]?.includes(x.specialization) ? x.specialization : null;
+      out.set(n, { keep: !!x.keep && !!category, category, specialization: spec, reason: String(x.reason || "").slice(0, 120) });
+    }
+    if (i + BATCH < items.length) await new Promise((res) => setTimeout(res, 4500)); // stay under 15 requests a minute
   }
-  return out;
+  return out.size ? out : null;
 }
