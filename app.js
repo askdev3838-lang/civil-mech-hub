@@ -1398,7 +1398,7 @@ async function pageWrite(id) {
     </div>
     <div id="wz-restore"></div>
 
-    <div id="wz-write">
+    <div id="wz-write" class="wz-grid"><div class="wz-main">
       <div class="notice wz-how">${admin
         ? `<b>You're an editor:</b> your articles go live as soon as you click <b>Publish now</b> on the preview, with no review step.`
         : `<b>How publishing works:</b> write your article, check the <b>Preview</b>, then submit it. An editor reviews it (usually within a day), and you can follow it on <a href="#/mine">My articles</a>. Only civil or mechanical engineering topics are accepted.${id && a.status === "approved" ? " <b>Editing a published article sends it back for review.</b>" : ""}`}</div>
@@ -1459,31 +1459,39 @@ async function pageWrite(id) {
 
       <p class="wz-count muted small" id="wz-count"></p>
 
-      <section class="wz-settings">
-        <h3>Story settings</h3>
-        <div class="wz-set-grid">
-          <fieldset class="radios"><legend>Field <span class="req">*</span></legend>
-            <label><input type="radio" name="wz-cat" value="civil" ${a.category === "civil" ? "checked" : ""}> Civil engineering</label>
-            <label><input type="radio" name="wz-cat" value="mechanical" ${a.category === "mechanical" ? "checked" : ""}> Mechanical engineering</label>
-          </fieldset>
-          <label><span>Specialization <small class="muted">(helps readers find it)</small></span>
+      </div>
+      <aside class="wz-side" aria-label="Story settings">
+        <section class="wz-card">
+          <h4>Field <span class="req">*</span></h4>
+          <div class="wz-seg" role="radiogroup" aria-label="Field">
+            <label><input type="radio" name="wz-cat" value="civil" ${a.category === "civil" ? "checked" : ""}><span>Civil</span></label>
+            <label><input type="radio" name="wz-cat" value="mechanical" ${a.category === "mechanical" ? "checked" : ""}><span>Mechanical</span></label>
+          </div>
+          <label class="wz-lbl">Specialization
             <select id="specialization">${specOptions(a.category === "mechanical" ? "mechanical" : "civil", a.specialization)}</select></label>
-        </div>
-        <fieldset class="media-edit"><legend>Attachments <span class="muted">(optional: the first photo here becomes the cover)</span></legend>
+          <p class="muted small wz-hint">Helps readers find your article under the right topic.</p>
+        </section>
+        <section class="wz-card">
+          <h4>Cover &amp; attachments</h4>
+          <p class="muted small wz-hint">The first photo here becomes the cover. To put a photo inside the text, use 🖼 in the toolbar.</p>
           <div id="media-list"></div>
-          <div class="row">
-            <label class="btn ghost">Upload files
-              <input type="file" id="file" multiple hidden
-                accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.dwg,.dxf,.step,.stp,.zip,.txt,.csv"></label>
-            <span id="upload-status" class="muted">Photos, PDFs, drawings, audio, short clips, up to ${MAX_FILE_MB} MB each (large photos are resized for you). For videos, upload to YouTube and add the link below.</span>
-          </div>
-          <div class="row">
-            <input id="link-url" type="url" placeholder="https://… (YouTube video, reference, dataset)">
+          <label class="wz-drop">⬆ Upload files
+            <small>Photos, PDFs, drawings, audio, up to ${MAX_FILE_MB} MB each</small>
+            <input type="file" id="file" multiple hidden
+              accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.dwg,.dxf,.step,.stp,.zip,.txt,.csv"></label>
+          <span id="upload-status" class="muted small"></span>
+          <div class="wz-linkadd">
+            <input id="link-url" type="url" placeholder="Add a link: YouTube, reference, dataset">
             <input id="link-name" placeholder="Label (optional)">
-            <button type="button" class="btn ghost" id="add-link">Add link</button>
+            <button type="button" class="btn ghost small" id="add-link">Add</button>
           </div>
-        </fieldset>
-      </section>
+        </section>
+        <section class="wz-card">
+          <h4>Before you publish</h4>
+          <ul class="wz-check" id="wz-check"></ul>
+          <button class="btn wz-side-go" type="button" id="wz-preview2">Preview ${admin ? "&amp; publish" : "&amp; submit"} →</button>
+        </section>
+      </aside>
     </div>
 
     <div id="wz-preview-pane" hidden></div>
@@ -1511,6 +1519,15 @@ async function pageWrite(id) {
   const count = () => {
     const words = (titleEl.value + " " + subEl.value + " " + (mode === "md" ? mdBox.value : ed.innerText)).split(/\s+/).filter(Boolean).length;
     $("wz-count").textContent = `${words} word${words === 1 ? "" : "s"} · about ${Math.max(1, Math.round(words / 230))} min read`;
+    const textLen = (mode === "md" ? mdBox.value : ed.innerText).trim().length;
+    const items = [
+      [titleEl.value.trim().length >= 5, "Title"],
+      [!!document.querySelector("input[name=wz-cat]:checked"), "Field: civil or mechanical"],
+      [textLen >= 50 || media.length > 0, "A few sentences of text"],
+      [!!subEl.value.trim(), "Subtitle", true],
+      [media.some(isImage) || !!ed.querySelector("img"), "A photo", true],
+    ];
+    $("wz-check").innerHTML = items.map(([ok, label, opt]) => `<li class="${ok ? "ok" : ""} ${opt && !ok ? "opt" : ""}">${label}${opt ? " <small>(optional)</small>" : ""}</li>`).join("");
   };
   const snapshot = () => ({
     title: titleEl.value, summary: subEl.value, body: bodyText(),
@@ -1871,7 +1888,7 @@ async function pageWrite(id) {
         drawMedia(); changed();
       } catch (err) { toast(err.message, "error"); }
     }
-    statusEl.textContent = "Upload finished.";
+    statusEl.textContent = "";
     e.target.value = "";
   });
   $("add-link").addEventListener("click", () => {
@@ -1947,6 +1964,7 @@ async function pageWrite(id) {
     window.scrollTo(0, 0);
   };
   $("wz-preview").addEventListener("click", showPreview);
+  $("wz-preview2").addEventListener("click", showPreview);
 
   let busy = false;
   $("wz-preview-pane").addEventListener("click", async (e) => {
