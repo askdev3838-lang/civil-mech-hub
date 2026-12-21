@@ -18,7 +18,7 @@
  *
  * Environment:
  *   SUPABASE_URL, SUPABASE_SERVICE_KEY   (GitHub Secrets)
- *   GITHUB_TOKEN       set by Actions; used for the free AI check (AI_CHECK=off to skip it)
+ *   CF_ACCOUNT_ID, CF_AI_TOKEN  free AI check via Cloudflare Workers AI (see ai_check.mjs; AI_CHECK=off to skip)
  *   BOT_AUTO_PUBLISH   "true" (default) or "false" to send items to the review queue
  *   BOT_MAX_AGE_DAYS   how far back to look (default 3)
  *   BOT_MAX_PER_TOPIC  items per specialization per run (default 2)
@@ -370,7 +370,7 @@ if (TASK === "recheck") {
   const list = await api.get("select=id,title,summary,body,category,specialization&is_bot=eq.true&status=eq.approved&order=id.desc&limit=600");
   console.log(`Checking ${list.length} published collected items…`);
   const verdicts = await aiReview(list.map((a) => ({ title: a.title, text: textOf(a), category: a.category, specialization: a.specialization })), SPEC_NAMES);
-  if (!verdicts) { console.error("The AI check is unavailable, nothing changed. Is `models: read` set in the workflow permissions?"); process.exit(1); }
+  if (!verdicts) { console.error("The AI check is unavailable, nothing changed. Are the CF_ACCOUNT_ID and CF_AI_TOKEN secrets set (Settings → Secrets → Actions)?"); process.exit(1); }
   let off = 0, moved = 0;
   for (const [i, a] of list.entries()) {
     const v = verdicts.get(i);

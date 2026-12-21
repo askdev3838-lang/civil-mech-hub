@@ -27,7 +27,6 @@ on:
 
 permissions:
   contents: write           # only used for the weekly keep-alive commit below
-  models: read              # free AI quality check (GitHub Models) with the built-in GITHUB_TOKEN
 
 concurrency:
   group: site-commits       # shared with build-pages.yml so two pushes never collide
@@ -53,7 +52,9 @@ jobs:
           BOT_MAX_PER_TOPIC: ${{ github.event.inputs.max_per_topic || '2' }}
           BOT_TASK: ${{ github.event.inputs.task || 'collect' }}
           DRY_RUN: ${{ github.event.inputs.dry_run == 'true' && '1' || '' }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # for the AI check only
+          # Free AI check (Cloudflare Workers AI). Without these two secrets new items go to the review queue.
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_AI_TOKEN: ${{ secrets.CF_AI_TOKEN }}
 
       # GitHub pauses scheduled workflows after 60 days without repository activity.
       # A tiny commit once a week keeps the bot running forever.
