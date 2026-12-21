@@ -403,10 +403,10 @@ async function setStatus(id, status) {
 
 async function deleteArticle(id) {
   if (!confirm("Delete this article permanently?")) return false;
-  const { data: a } = await sb.from("articles").select("media").eq("id", id).maybeSingle();
+  const { data: a } = await sb.from("articles").select("media,body,is_bot").eq("id", id).maybeSingle();
   const { error } = await sb.from("articles").delete().eq("id", id);
   if (error) { toast(error.message, "error"); return false; }
-  const paths = (a?.media || []).map((m) => m.path).filter(Boolean);
+  const paths = a && !a.is_bot ? articleFilePaths(a) : (a?.media || []).map((m) => m.path).filter(Boolean);
   if (paths.length) await sb.storage.from("media").remove(paths);
   toast("Deleted");
   return true;
@@ -510,7 +510,7 @@ function avatarHtml(p, name, cls = "") {
 // ------------------------------------------------------------------ pages
 function articleCard(a, words = []) {
   const s = sourceInfo(a);
-  const img = (a.media || []).find(isImage);
+  const img = (a.media || []).find(isImage) || (a.is_bot ? null : bodyImage(a.body));
   const authorHref = !a.is_bot && a.author_id ? `#/u/${a.author_id}` : "";
   return `<article class="card ${img ? "has-thumb" : ""}">
     ${img ? `<a class="thumb" href="#/article/${a.id}" tabindex="-1" aria-hidden="true"><img src="${esc(safeUrl(img.url))}" alt="" loading="lazy" referrerpolicy="no-referrer"></a>` : ""}
@@ -657,6 +657,13 @@ async function pageHome() {
   let res = fromFeed
     ? { data: feed.items.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE), count: feed.total }
     : await build(q ? "fts" : "");
+  // feed.json is rebuilt every few hours: add anything published since then to the top of page 1
+  if (fromFeed && page === 0 && feed.generated_at) {
+    const { data: fresh } = await build("").gt("published_at", feed.generated_at);
+    const known = new Set(res.data.map((x) => x.id));
+    const add = (fresh || []).filter((x) => !known.has(x.id));
+    if (add.length) res = { data: [...add, ...res.data], count: res.count + add.length };
+  }
   // No full-text index yet (004 not run) or nothing found as whole words: try plain matching
   if (q && !fromFeed && (res.error || !res.data?.length)) res = await build("like");
   const { data, count, error } = res;
@@ -1251,6 +1258,116 @@ async function pageRegister() {
   });
 }
 
+// ------------------------------------------------------------------ writing (Medium-style editor)
+// What you see is what you get, but articles are still saved as Markdown, so the article page,
+// the static pages (bot/build_pages.mjs), search and translation keep working unchanged.
+
+// Storage files used by an article: attachments plus photos placed inside the text
+function articleFilePaths(a) {
+  const paths = (a?.media || []).map((m) => m.path).filter(Boolean);
+  const re = /\/storage\/v1\/object\/public\/media\/([^)\s"'<>]+)/g;
+  for (const m of String(a?.body || "").matchAll(re)) paths.push(decodeURIComponent(m[1]));
+  return [...new Set(paths)];
+}
+// First photo inside the text, used as the card picture when there are no attachments
+function bodyImage(body) {
+  const m = String(body || "").match(/!\[([^\]]*)\]\((https:[^)\s]+)\)/);
+  return m && safeUrl(m[2]) ? { type: "image", url: m[2], name: m[1] } : null;
+}
+
+// Editor HTML → Markdown. Keeps only what the site can show: headings, bold, italic, strike,
+// code, links, lists, quotes, code blocks, dividers, photos and tables.
+// Text of an element with <br> line breaks kept as new lines (used for code blocks)
+function brText(el) {
+  const c = el.cloneNode ? el.cloneNode(true) : el;
+  c.querySelectorAll?.("br").forEach((b) => b.replaceWith("\n"));
+  c.querySelectorAll?.("div,p").forEach((d) => d.prepend("\n"));
+  return c.textContent.replace(/^\n/, "");
+}
+function htmlToMd(root) {
+  const BLOCK = /^(P|DIV|H[1-6]|UL|OL|BLOCKQUOTE|PRE|HR|TABLE|FIGURE|FIGCAPTION|SECTION|ARTICLE|HEADER|FOOTER|MAIN|ASIDE)$/;
+  const out = [];
+  const lines = (s) => s.split("  \n").map((x) => x.trim()).filter(Boolean).join("  \n");
+  const inl = (node) => {
+    let s = "";
+    for (const n of node.childNodes) {
+      if (n.nodeType === 3) { s += n.nodeValue.replace(/\u00a0/g, " ").replace(/\s+/g, " "); continue; }
+      if (n.nodeType !== 1) continue;
+      const tag = n.tagName;
+      if (tag === "BR") { s += "  \n"; continue; }
+      if (tag === "IMG") {
+        const u = safeUrl(n.getAttribute("src") || "");
+        if (u) s += `![${(n.getAttribute("alt") || "").replace(/[[\]\n]/g, " ").trim()}](${u})`;
+        continue;
+      }
+      if (/^(UL|OL|TABLE|PRE|HR|SCRIPT|STYLE)$/.test(tag)) continue;
+      if (/^(P|DIV|LI|H[1-6]|FIGCAPTION)$/.test(tag) && s.trim()) s += "  \n";
+      const inner = inl(n);
+      const wrap = (m) => {
+        const t = inner.trim();
+        if (!t || t.includes("  \n")) return inner;
+        return `${inner.match(/^\s*/)[0]}${m}${t}${m}${inner.match(/\s*$/)[0]}`;
+      };
+      if (tag === "B" || tag === "STRONG") s += wrap("**");
+      else if (tag === "I" || tag === "EM") s += wrap("*");
+      else if (tag === "S" || tag === "DEL" || tag === "STRIKE") s += wrap("~~");
+      else if (tag === "CODE") { const t = n.textContent.replace(/`/g, "'").replace(/\s+/g, " "); s += t.trim() ? "`" + t + "`" : t; }
+      else if (tag === "A") {
+        const u = safeUrl(n.getAttribute("href") || "");
+        const t = inner.trim().replace(/[[\]]/g, "");
+        s += u && t && !t.includes("  \n") ? `${inner.match(/^\s*/)[0]}[${t}](${u})${inner.match(/\s*$/)[0]}` : inner;
+      } else s += inner;
+    }
+    return s;
+  };
+  const para = (n) => { const t = lines(inl(n)); if (t) out.push(t); };
+  const one = (n) => lines(inl(n)).replace(/\s*\n\s*/g, " ").trim();
+  const block = (n) => {
+    const tag = n.tagName;
+    if (/^H[1-6]$/.test(tag)) { const t = one(n).replace(/^\*\*(.*)\*\*$/, "$1"); if (t) out.push(`${tag === "H1" || tag === "H2" ? "##" : "###"} ${t}`); }
+    else if (tag === "UL" || tag === "OL") {
+      const items = [];
+      for (const li of n.querySelectorAll("li")) {
+        const c = li.cloneNode(true);
+        c.querySelectorAll("ul,ol").forEach((x) => x.remove());
+        const t = one(c);
+        if (t) items.push(t);
+      }
+      if (items.length) out.push(items.map((t, i) => (tag === "OL" ? `${i + 1}. ` : "- ") + t).join("\n"));
+    } else if (tag === "BLOCKQUOTE") { const t = lines(inl(n)); if (t) out.push(t.split("  \n").map((l) => "> " + l).join("\n")); }
+    else if (tag === "PRE") { const t = brText(n).replace(/\u00a0/g, " ").replace(/\n+$/, ""); if (t.trim()) out.push("```\n" + t.replace(/^```/gm, "'''") + "\n```"); }
+    else if (tag === "HR") out.push("---");
+    else if (tag === "TABLE") {
+      const rows = [...n.rows].map((r) => [...r.cells].map((c) => one(c).replace(/\|/g, "/") || " "));
+      const w = Math.max(0, ...rows.map((r) => r.length));
+      if (w && rows.some((r) => r.some((c) => c.trim()))) {
+        const fill = (r) => `| ${[...r, ...Array(w - r.length).fill(" ")].join(" | ")} |`;
+        out.push([fill(rows[0]), `| ${Array(w).fill("---").join(" | ")} |`, ...rows.slice(1).map(fill)].join("\n"));
+      }
+    } else if ([...n.children].some((c) => BLOCK.test(c.tagName))) walk(n);
+    else para(n);
+  };
+  const walk = (parent) => {
+    let buf = [];
+    const flush = () => {
+      if (!buf.length) return;
+      const p = document.createElement("p");
+      buf.forEach((x) => p.appendChild(x.cloneNode(true)));
+      para(p);
+      buf = [];
+    };
+    for (const n of parent.childNodes) {
+      if (n.nodeType === 1 && BLOCK.test(n.tagName)) { flush(); block(n); } else buf.push(n);
+    }
+    flush();
+  };
+  walk(root);
+  return out.join("\n\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+const PASTE_TAGS = ["p", "br", "b", "strong", "i", "em", "s", "del", "strike", "a", "ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6",
+  "blockquote", "pre", "code", "hr", "img", "table", "thead", "tbody", "tr", "th", "td", "div", "span", "figure", "figcaption"];
+
 async function pageWrite(id) {
   if (!state.session) return needLogin();
   if (!state.me) return view(`<div class="empty"><p>Your profile could not be loaded. Please contact the admin.</p></div>`);
@@ -1259,139 +1376,614 @@ async function pageWrite(id) {
   if (id) {
     const { data, error } = await sb.from("articles").select("*").eq("id", id).maybeSingle();
     if (error) throw error;
-    if (!data || data.author_id !== state.me.id) return notAllowed();
+    if (!data || (data.author_id !== state.me.id && !isAdmin())) return notAllowed();
     a = data;
   }
+  const admin = isAdmin();
   const media = [...(a.media || [])];
+  const draftKey = `ce_draft_${state.me.id}_${id || "new"}`;
+  let mode = "visual"; // or "md"
 
-  view(`<div class="editor">
-    <h1>${id ? "Edit article" : "Write an article"}</h1>
-    <div class="notice">
-      <b>How publishing works:</b> fill in the form, then click <b>Submit for review</b>. An editor checks it
-      (usually within a day), and you can follow its status on <a href="#/mine">My articles</a>.
-      You can write in <b>any language</b>; readers can translate it with one click.
-      Only civil or mechanical engineering topics are accepted.${id && a.status === "approved" ? " <br><b>Note:</b> editing a published article sends it back for review." : ""}
+  view(`<div class="wz">
+    <div class="wz-top">
+      <span class="wz-state" id="wz-state">${id ? (a.status === "approved" ? "Published" : a.status === "rejected" ? "Not published" : "Waiting for review") : "Draft"}</span>
+      <span class="wz-saved muted small" id="wz-saved"></span>
+      <span class="grow"></span>
+      <div class="wz-mode" role="tablist" aria-label="Editor mode">
+        <button type="button" data-mode="visual" class="on" title="Write with formatting shown">Visual</button>
+        <button type="button" data-mode="md" title="Edit the Markdown source">Markdown</button>
+      </div>
+      <a class="btn ghost small" href="${id ? `#/article/${id}` : "#/mine"}">Cancel</a>
+      <button class="btn small" id="wz-preview" type="button">Preview${admin ? " &amp; publish" : " &amp; submit"} →</button>
     </div>
-    <form id="f" class="form">
-      <label><span><span class="num">1</span> Title</span><input name="title" required minlength="5" maxlength="200" dir="auto" value="${esc(a.title)}" placeholder="e.g. Designing a two-way slab: a worked example"></label>
-      <fieldset class="radios"><legend><span class="num">2</span> Field</legend>
-        <label><input type="radio" name="category" value="civil" ${a.category === "civil" ? "checked" : ""}> Civil engineering</label>
-        <label><input type="radio" name="category" value="mechanical" ${a.category === "mechanical" ? "checked" : ""}> Mechanical engineering</label>
-      </fieldset>
-      <label><span><span class="num">3</span> Specialization <small class="muted">(helps readers find your article)</small></span>
-        <select name="specialization" id="specialization">${specOptions(a.category === "mechanical" ? "mechanical" : "civil", a.specialization)}</select></label>
-      <label><span><span class="num">4</span> Short summary <small class="muted">(optional, 1–2 sentences shown on the home page)</small></span>
-        <textarea name="summary" rows="2" maxlength="500" dir="auto">${esc(a.summary || "")}</textarea></label>
-      <div class="body-head">
-        <span><span class="num">5</span> Article</span>
-        <button type="button" class="linkish" id="toggle-preview">Preview</button>
-      </div>
-      <textarea name="body" id="body" rows="16" dir="auto" placeholder="Write here. Formatting: # Heading, **bold**, *italic*, - list item, [link text](https://…)">${esc(a.body)}</textarea>
-      <div id="preview" class="prose preview" hidden></div>
+    <div id="wz-restore"></div>
 
-      <fieldset class="media-edit"><legend><span class="num">6</span> Pictures, files &amp; links <span class="muted">(optional)</span></legend>
-        <div id="media-list"></div>
-        <div class="row">
-          <label class="btn ghost">Upload files
-            <input type="file" id="file" multiple hidden
-              accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.dwg,.dxf,.step,.stp,.zip,.txt,.csv"></label>
-          <span id="upload-status" class="muted">Images, PDFs, drawings, audio, short clips — up to ${MAX_FILE_MB} MB each (large photos are resized for you). For videos, upload to YouTube and add the link below.</span>
-        </div>
-        <div class="row">
-          <input id="link-url" type="url" placeholder="https://… (YouTube video, reference, dataset)">
-          <input id="link-name" placeholder="Label (optional)">
-          <button type="button" class="btn ghost" id="add-link">Add link</button>
-        </div>
-      </fieldset>
+    <div id="wz-write">
+      <div class="notice wz-how">${admin
+        ? `<b>You're an editor:</b> your articles go live as soon as you click <b>Publish now</b> on the preview, with no review step.`
+        : `<b>How publishing works:</b> write your article, check the <b>Preview</b>, then submit it. An editor reviews it (usually within a day), and you can follow it on <a href="#/mine">My articles</a>. Only civil or mechanical engineering topics are accepted.${id && a.status === "approved" ? " <b>Editing a published article sends it back for review.</b>" : ""}`}</div>
 
-      <div class="actions">
-        <button class="btn" type="submit">${id ? "Save & resubmit for review" : "Submit for review"}</button>
-        <a class="btn ghost" href="#/mine">Cancel</a>
+      <textarea id="wz-title" class="wz-title" rows="1" maxlength="200" dir="auto" placeholder="Title">${esc(a.title)}</textarea>
+      <textarea id="wz-sub" class="wz-sub" rows="1" maxlength="500" dir="auto" placeholder="Subtitle: one or two sentences shown on the home page (optional)">${esc(a.summary || "")}</textarea>
+
+      <div class="wz-tools" id="wz-tools" role="toolbar" aria-label="Formatting">
+        <div class="wz-group" data-vis>
+          <button type="button" data-cmd="h2" title="Heading (type ## and a space)">H2</button>
+          <button type="button" data-cmd="h3" title="Subheading (type ### and a space)">H3</button>
+          <button type="button" data-cmd="p" title="Normal text">¶</button>
+        </div>
+        <div class="wz-group" data-vis>
+          <button type="button" data-cmd="bold" title="Bold (Ctrl+B)"><b>B</b></button>
+          <button type="button" data-cmd="italic" title="Italic (Ctrl+I)"><i>I</i></button>
+          <button type="button" data-cmd="strikeThrough" title="Strikethrough"><s>S</s></button>
+          <button type="button" data-cmd="code" title="Inline code"><code>&lt;/&gt;</code></button>
+          <button type="button" data-cmd="link" title="Link (Ctrl+K)">🔗</button>
+        </div>
+        <div class="wz-group" data-vis>
+          <button type="button" data-cmd="ul" title="Bulleted list (type - and a space)">• ≡</button>
+          <button type="button" data-cmd="ol" title="Numbered list (type 1. and a space)">1. ≡</button>
+          <button type="button" data-cmd="quote" title="Quote (type > and a space)">❝</button>
+          <button type="button" data-cmd="pre" title="Code block, e.g. calculations (type \`\`\` and a space)">{ }</button>
+        </div>
+        <div class="wz-group" data-vis>
+          <button type="button" data-cmd="image" title="Insert a photo or figure here">🖼</button>
+          <button type="button" data-cmd="table" title="Insert a table (Tab moves to the next cell and adds rows)">▦</button>
+          <button type="button" data-cmd="hr" title="Divider (type --- and press Enter)">―</button>
+        </div>
+        <div class="wz-group" data-vis>
+          <button type="button" data-cmd="undo" title="Undo (Ctrl+Z)">↶</button>
+          <button type="button" data-cmd="redo" title="Redo (Ctrl+Y)">↷</button>
+        </div>
       </div>
-    </form>
+      <input type="file" id="wz-img" accept="image/*" hidden>
+
+      <div id="wz-body" class="prose wz-body" contenteditable="true" dir="auto" spellcheck="true"
+        role="textbox" aria-multiline="true" aria-label="Article text" data-placeholder="Tell your story… Select text to format it, or type ## for a heading, - for a list, > for a quote."></div>
+      <textarea id="wz-md" class="wz-md" dir="auto" hidden spellcheck="true"
+        placeholder="Markdown: ## Heading, **bold**, *italic*, - list, > quote, [link](https://…), ![photo](https://…)"></textarea>
+
+      <div class="wz-bubble" id="wz-bubble" hidden>
+        <button type="button" data-cmd="bold" title="Bold"><b>B</b></button>
+        <button type="button" data-cmd="italic" title="Italic"><i>I</i></button>
+        <button type="button" data-cmd="link" title="Link">🔗</button>
+        <span class="bsep"></span>
+        <button type="button" data-cmd="h2" title="Heading">H2</button>
+        <button type="button" data-cmd="h3" title="Subheading">H3</button>
+        <button type="button" data-cmd="quote" title="Quote">❝</button>
+      </div>
+      <div class="wz-linkbox" id="wz-linkbox" hidden>
+        <input type="url" id="wz-link-url" placeholder="Paste or type a link and press Enter">
+        <button type="button" class="btn small" id="wz-link-ok">Apply</button>
+        <button type="button" class="btn small ghost" id="wz-link-rm">Remove</button>
+      </div>
+
+      <p class="wz-count muted small" id="wz-count"></p>
+
+      <section class="wz-settings">
+        <h3>Story settings</h3>
+        <div class="wz-set-grid">
+          <fieldset class="radios"><legend>Field <span class="req">*</span></legend>
+            <label><input type="radio" name="wz-cat" value="civil" ${a.category === "civil" ? "checked" : ""}> Civil engineering</label>
+            <label><input type="radio" name="wz-cat" value="mechanical" ${a.category === "mechanical" ? "checked" : ""}> Mechanical engineering</label>
+          </fieldset>
+          <label><span>Specialization <small class="muted">(helps readers find it)</small></span>
+            <select id="specialization">${specOptions(a.category === "mechanical" ? "mechanical" : "civil", a.specialization)}</select></label>
+        </div>
+        <fieldset class="media-edit"><legend>Attachments <span class="muted">(optional: the first photo here becomes the cover)</span></legend>
+          <div id="media-list"></div>
+          <div class="row">
+            <label class="btn ghost">Upload files
+              <input type="file" id="file" multiple hidden
+                accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.dwg,.dxf,.step,.stp,.zip,.txt,.csv"></label>
+            <span id="upload-status" class="muted">Photos, PDFs, drawings, audio, short clips, up to ${MAX_FILE_MB} MB each (large photos are resized for you). For videos, upload to YouTube and add the link below.</span>
+          </div>
+          <div class="row">
+            <input id="link-url" type="url" placeholder="https://… (YouTube video, reference, dataset)">
+            <input id="link-name" placeholder="Label (optional)">
+            <button type="button" class="btn ghost" id="add-link">Add link</button>
+          </div>
+        </fieldset>
+      </section>
+    </div>
+
+    <div id="wz-preview-pane" hidden></div>
   </div>`);
 
+  const $ = (s) => document.getElementById(s);
+  const ed = $("wz-body"), mdBox = $("wz-md"), titleEl = $("wz-title"), subEl = $("wz-sub");
+  const bubble = $("wz-bubble"), linkBox = $("wz-linkbox");
+  document.execCommand("defaultParagraphSeparator", false, "p");
+
+  const setBody = (text) => { ed.innerHTML = md(text) || "<p><br></p>"; };
+  const bodyText = () => (mode === "md" ? mdBox.value.trim() : htmlToMd(ed));
+  setBody(a.body);
+
+  // Grow the title and subtitle boxes with their text
+  const grow = (t) => { t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; };
+  for (const t of [titleEl, subEl]) {
+    grow(t);
+    t.addEventListener("input", () => { grow(t); changed(); });
+    t.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); (t === titleEl ? subEl : ed).focus(); } });
+  }
+
+  // ---- word count + autosave (kept in this browser until the article is submitted)
+  let saveTimer;
+  const count = () => {
+    const words = (titleEl.value + " " + subEl.value + " " + (mode === "md" ? mdBox.value : ed.innerText)).split(/\s+/).filter(Boolean).length;
+    $("wz-count").textContent = `${words} word${words === 1 ? "" : "s"} · about ${Math.max(1, Math.round(words / 230))} min read`;
+  };
+  const snapshot = () => ({
+    title: titleEl.value, summary: subEl.value, body: bodyText(),
+    category: document.querySelector("input[name=wz-cat]:checked")?.value || "",
+    specialization: $("specialization").value, media, at: Date.now(),
+  });
+  function changed() {
+    count();
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      try { localStorage.setItem(draftKey, JSON.stringify(snapshot())); $("wz-saved").textContent = "Draft saved in this browser"; } catch { /* storage full or blocked */ }
+    }, 800);
+  }
+  count();
+  try {
+    const d = JSON.parse(localStorage.getItem(draftKey) || "null");
+    const differs = d && (d.title !== a.title || d.body !== (a.body || "").trim() || d.summary !== (a.summary || ""));
+    if (differs && (d.title || d.body)) {
+      $("wz-restore").innerHTML = `<div class="notice wz-restore">You have unsaved changes from ${timeAgo(d.at)}.
+        <button class="btn small" type="button" id="wz-r-yes">Restore them</button>
+        <button class="btn small ghost" type="button" id="wz-r-no">Discard</button></div>`;
+      $("wz-r-yes").onclick = () => {
+        titleEl.value = d.title || ""; subEl.value = d.summary || ""; setBody(d.body || "");
+        if (d.category) { const r = document.querySelector(`input[name=wz-cat][value=${d.category}]`); if (r) { r.checked = true; $("specialization").innerHTML = specOptions(d.category, d.specialization); } }
+        if (Array.isArray(d.media)) { media.splice(0, media.length, ...d.media); drawMedia(); }
+        grow(titleEl); grow(subEl); count(); $("wz-restore").innerHTML = "";
+      };
+      $("wz-r-no").onclick = () => { localStorage.removeItem(draftKey); $("wz-restore").innerHTML = ""; };
+    }
+  } catch { /* ignore a broken draft */ }
+
+  // ---- selection helpers
+  let saved = null;
+  const sel = () => window.getSelection();
+  const inEditor = (n) => n && (n === ed || ed.contains(n));
+  const keep = () => { const s = sel(); if (s.rangeCount && inEditor(s.anchorNode)) saved = s.getRangeAt(0).cloneRange(); };
+  const restore = () => {
+    ed.focus();
+    if (saved) { const s = sel(); s.removeAllRanges(); s.addRange(saved); }
+  };
+  const closest = (tags) => {
+    let n = sel().anchorNode;
+    while (n && n !== ed) { if (n.nodeType === 1 && tags.test(n.tagName)) return n; n = n.parentNode; }
+    return null;
+  };
+  const exec = (c, v = null) => document.execCommand(c, false, v);
+  const caretInto = (el) => { const r = document.createRange(); r.selectNodeContents(el); r.collapse(true); const s = sel(); s.removeAllRanges(); s.addRange(r); };
+  // Chrome sometimes leaves a list, quote or heading inside a <p>; lift it out, keeping the cursor where it was
+  const tidy = (depth = 0) => {
+    const bad = ed.querySelectorAll("p > ul, p > ol, p > blockquote, p > h2, p > h3, p > h4, p > pre, p > table, p > hr, p > p, p > div");
+    if (!bad.length) return;
+    const s = sel();
+    const at = s.rangeCount ? [s.anchorNode, s.anchorOffset] : null;
+    for (const x of bad) {
+      const p = x.parentNode;
+      if (!p || p.tagName !== "P") continue;
+      const after = document.createElement("p");
+      while (x.nextSibling) after.appendChild(x.nextSibling);
+      p.after(x);
+      if (after.textContent.trim() || after.querySelector("img,ul,ol,blockquote,h2,h3,h4,pre,table,hr,p")) x.after(after);
+      if (!p.textContent.trim() && !p.querySelector("img")) p.remove();
+    }
+    if (at && at[0]?.isConnected) { try { s.collapse(at[0], Math.min(at[1], at[0].length ?? at[0].childNodes.length)); } catch { /* keep browser's caret */ } }
+    if (depth < 5) tidy(depth + 1);
+  };
+
+  // ---- formatting commands
+  const run = (cmd) => {
+    if (cmd === "undo" || cmd === "redo") { ed.focus(); exec(cmd); return changed(); }
+    if (cmd === "image") { keep(); return $("wz-img").click(); }
+    if (cmd === "link") return openLink();
+    restore();
+    const block = closest(/^(P|H[1-6]|PRE|LI|DIV)$/);
+    const tag = block?.tagName;
+    switch (cmd) {
+      case "h2": case "h3": case "p": case "pre": {
+        const want = cmd.toUpperCase();
+        if (closest(/^(UL|OL)$/)) exec(closest(/^OL$/) ? "insertOrderedList" : "insertUnorderedList");
+        exec("formatBlock", `<${tag === want && cmd !== "p" ? "p" : cmd}>`);
+        break;
+      }
+      case "quote": {
+        const q = closest(/^BLOCKQUOTE$/);
+        if (q) { // unwrap: the quote's lines become normal paragraphs again
+          const frag = document.createDocumentFragment();
+          const kids = [...q.childNodes];
+          if (kids.some((k) => k.nodeType === 1 && /^(P|DIV|H\d)$/.test(k.tagName))) kids.forEach((k) => frag.appendChild(k));
+          else { const p = document.createElement("p"); kids.forEach((k) => p.appendChild(k)); frag.appendChild(p); }
+          const first = frag.firstChild;
+          q.replaceWith(frag);
+          if (first) caretInto(first);
+        } else exec("formatBlock", "<blockquote>");
+        break;
+      }
+      case "ul": exec("insertUnorderedList"); break;
+      case "ol": exec("insertOrderedList"); break;
+      case "bold": case "italic": case "strikeThrough": exec(cmd); break;
+      case "code": {
+        const c = closest(/^CODE$/);
+        if (c && !closest(/^PRE$/)) { c.replaceWith(document.createTextNode(c.textContent)); break; }
+        const t = sel().toString();
+        if (t) exec("insertHTML", `<code>${esc(t)}</code>&#8203;`);
+        else toast("Select some text first, then click </> to mark it as code.");
+        break;
+      }
+      case "hr": exec("insertHTML", "<hr><p><br></p>"); break;
+      case "table": {
+        const cell = (t, x) => `<${t}>${x || "<br>"}</${t}>`;
+        exec("insertHTML", `<table><thead><tr>${cell("th", "Item")}${cell("th", "Value")}${cell("th", "Unit")}</tr></thead>
+          <tbody><tr>${cell("td")}${cell("td")}${cell("td")}</tr><tr>${cell("td")}${cell("td")}${cell("td")}</tr></tbody></table><p><br></p>`);
+        break;
+      }
+    }
+    tidy(); keep(); tools(); changed();
+  };
+
+  // Keep the editor's selection when clicking buttons
+  for (const box of [$("wz-tools"), bubble]) {
+    box.addEventListener("mousedown", (e) => { if (e.target.closest("button[data-cmd]")) e.preventDefault(); });
+    box.addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-cmd]");
+      if (b && !b.disabled) run(b.dataset.cmd);
+    });
+  }
+
+  // Light up the buttons for the formatting under the cursor; show the bubble over selected text
+  function tools() {
+    if (mode !== "visual") return;
+    const s = sel();
+    const inside = s.rangeCount && inEditor(s.anchorNode);
+    const block = inside ? closest(/^(P|H[1-6]|PRE)$/)?.tagName : null;
+    const on = {
+      bold: inside && document.queryCommandState("bold"), italic: inside && document.queryCommandState("italic"),
+      strikeThrough: inside && document.queryCommandState("strikeThrough"),
+      h2: block === "H2", h3: block === "H3", pre: block === "PRE", quote: inside && !!closest(/^BLOCKQUOTE$/),
+      ul: inside && !!closest(/^UL$/), ol: inside && !!closest(/^OL$/), code: inside && !!closest(/^CODE$/), link: inside && !!closest(/^A$/),
+    };
+    document.querySelectorAll("#wz-tools [data-cmd], #wz-bubble [data-cmd]").forEach((b) => b.classList.toggle("on", !!on[b.dataset.cmd]));
+    if (inside && !s.isCollapsed && linkBox.hidden) {
+      const r = s.getRangeAt(0).getBoundingClientRect();
+      if (r.width) {
+        bubble.hidden = false;
+        const w = bubble.offsetWidth;
+        bubble.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + "px";
+        bubble.style.top = Math.max(8, r.top - bubble.offsetHeight - 10) + "px";
+        return;
+      }
+    }
+    bubble.hidden = true;
+  }
+  const onSel = () => { if (!ed.isConnected) return document.removeEventListener("selectionchange", onSel); keep(); tools(); };
+  document.addEventListener("selectionchange", onSel);
+  window.addEventListener("scroll", () => { if (!bubble.hidden) tools(); }, { passive: true });
+
+  // ---- links
+  function openLink() {
+    keep();
+    if (!saved || !inEditor(saved.startContainer)) { ed.focus(); return toast("Click inside the article text first."); }
+    const a0 = closest(/^A$/);
+    if (saved.collapsed && !a0) return toast("Select the words you want to turn into a link first.");
+    const r = saved.getBoundingClientRect();
+    linkBox.hidden = false; bubble.hidden = true;
+    linkBox.style.left = Math.max(8, Math.min(window.innerWidth - linkBox.offsetWidth - 8, r.left)) + "px";
+    linkBox.style.top = (r.bottom + 8) + "px";
+    $("wz-link-url").value = a0 ? a0.getAttribute("href") : "";
+    $("wz-link-rm").hidden = !a0;
+    $("wz-link-url").focus();
+  }
+  const closeLink = () => { linkBox.hidden = true; };
+  const applyLink = () => {
+    let u = $("wz-link-url").value.trim();
+    if (u && !/^https?:\/\//i.test(u)) u = "https://" + u;
+    if (u && !safeUrl(u)) return toast("That doesn't look like a web link.", "error");
+    closeLink(); restore();
+    const a0 = closest(/^A$/);
+    if (a0 && saved?.collapsed) { if (u) a0.setAttribute("href", u); else a0.replaceWith(...a0.childNodes); }
+    else if (u) exec("createLink", u);
+    else exec("unlink");
+    changed();
+  };
+  $("wz-link-ok").onclick = applyLink;
+  $("wz-link-rm").onclick = () => { $("wz-link-url").value = ""; applyLink(); };
+  $("wz-link-url").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); applyLink(); }
+    if (e.key === "Escape") { closeLink(); restore(); }
+  });
+  document.addEventListener("mousedown", function off(e) {
+    if (!linkBox.isConnected) return document.removeEventListener("mousedown", off);
+    if (!linkBox.hidden && !linkBox.contains(e.target)) closeLink();
+  });
+
+  // ---- photos inside the text
+  async function uploadFile(original) {
+    const file = await shrinkImage(original);
+    if (file.size > MAX_FILE_MB * 1024 * 1024) throw new Error(`${original.name} is bigger than ${MAX_FILE_MB} MB.`);
+    const path = `${state.me.id}/${Date.now()}-${file.name.replace(/[^\w.-]+/g, "_").slice(-80)}`;
+    const { error } = await sb.storage.from("media").upload(path, file, { contentType: file.type || undefined });
+    if (error) throw new Error(`${file.name}: ${error.message}`);
+    return { file, path, url: sb.storage.from("media").getPublicUrl(path).data.publicUrl };
+  }
+  async function insertImage(f) {
+    if (!f.type.startsWith("image/")) return toast(`${f.name} is not a photo. Add other files under Attachments.`, "error");
+    $("wz-saved").textContent = `Uploading ${f.name}…`;
+    try {
+      const up = await uploadFile(f);
+      const alt = (prompt("Short description of the photo (shown to screen readers and search engines):", f.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ")) || "").trim();
+      restore();
+      exec("insertHTML", `<img src="${esc(up.url)}" alt="${esc(alt)}"><p><br></p>`);
+      $("wz-saved").textContent = "Photo added";
+      changed();
+    } catch (err) { toast(err.message, "error"); $("wz-saved").textContent = ""; }
+  }
+  $("wz-img").addEventListener("change", async (e) => { for (const f of e.target.files) await insertImage(f); e.target.value = ""; });
+  ed.addEventListener("drop", async (e) => {
+    const files = [...(e.dataTransfer?.files || [])].filter((f) => f.type.startsWith("image/"));
+    if (!files.length) return;
+    e.preventDefault();
+    const pos = document.caretRangeFromPoint?.(e.clientX, e.clientY);
+    if (pos) saved = pos;
+    for (const f of files) await insertImage(f);
+  });
+
+  // ---- paste: keep headings, lists, bold, links… from Word or web pages, drop everything else
+  ed.addEventListener("paste", async (e) => {
+    const cd = e.clipboardData;
+    if (!cd) return;
+    const imgs = [...cd.files].filter((f) => f.type.startsWith("image/"));
+    e.preventDefault();
+    if (imgs.length) { keep(); for (const f of imgs) await insertImage(f); return; }
+    const html = cd.getData("text/html"), text = cd.getData("text/plain");
+    if (closest(/^PRE$/)) return exec("insertText", text);
+    let mdText = text;
+    if (html) {
+      const box = document.createElement("div");
+      box.innerHTML = DOMPurify.sanitize(html, { ALLOWED_TAGS: PASTE_TAGS, ALLOWED_ATTR: ["href", "src", "alt"] });
+      mdText = htmlToMd(box);
+    }
+    if (!mdText.trim()) return;
+    if (!mdText.includes("\n") && !/^(#{1,6}\s|[-*+]\s|\d+[.)]\s|>|```|\|)/.test(mdText)) {
+      exec("insertHTML", DOMPurify.sanitize(marked.parseInline(mdText)) || esc(mdText));
+    } else exec("insertHTML", md(mdText));
+    changed();
+  });
+
+  // ---- typing shortcuts: "## " heading, "- " list, "> " quote, "--- Enter" divider; Tab in tables
+  ed.addEventListener("input", (e) => {
+    if (e.inputType === "insertText" && e.data === " ") {
+      const b = closest(/^(P|DIV)$/);
+      const t = b?.textContent.replace(/\u00a0/g, " ");
+      const map = { "# ": "h2", "## ": "h2", "### ": "h3", "> ": "quote", "- ": "ul", "* ": "ul", "1. ": "ol", "``` ": "pre" };
+      if (b && map[t] && !b.querySelector("img")) {
+        b.innerHTML = "<br>";
+        caretInto(b);
+        keep();
+        const cmd = map[t];
+        setTimeout(() => run(cmd)); // after this edit event finishes, or the browser ignores it
+        return;
+      }
+    }
+    tidy();
+    if (!ed.textContent.trim() && !ed.querySelector("img,hr,table")) ed.classList.add("is-empty"); else ed.classList.remove("is-empty");
+    changed();
+  });
+  ed.addEventListener("keydown", (e) => {
+    const k = e.key.toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && k === "k") { e.preventDefault(); return openLink(); }
+    if (e.key === "Enter" && !e.shiftKey) {
+      const b = closest(/^(P|DIV)$/);
+      if (b && /^(-{3,}|\*{3,}|_{3,})$/.test(b.textContent.trim())) {
+        e.preventDefault();
+        const hr = document.createElement("hr"), np = document.createElement("p");
+        np.innerHTML = "<br>";
+        b.replaceWith(hr, np);
+        caretInto(np);
+        changed();
+        return;
+      }
+      // Quotes and code blocks: Enter at the very end leaves them (quote: once; code: on an empty last line)
+      const box = closest(/^(BLOCKQUOTE|PRE)$/);
+      if (box) {
+        e.preventDefault();
+        const r = sel().getRangeAt(0);
+        const after = document.createRange(); after.selectNodeContents(box); after.setStart(r.endContainer, r.endOffset);
+        const before = document.createRange(); before.selectNodeContents(box); before.setEnd(r.startContainer, r.startOffset);
+        const atEnd = !after.toString().trim() && !after.cloneContents().querySelector?.("img");
+        const prev = brText(before.cloneContents());
+        if (atEnd && (box.tagName === "BLOCKQUOTE" || /\n$/.test(prev) || !prev.trim())) {
+          while (box.lastChild && (box.lastChild.nodeName === "BR" || (box.lastChild.nodeType === 3 && !box.lastChild.nodeValue.trim()))) box.lastChild.remove();
+          const np = document.createElement("p"); np.innerHTML = "<br>";
+          if (box.textContent.trim()) box.after(np); else box.replaceWith(np);
+          caretInto(np);
+        } else exec("insertLineBreak");
+        changed();
+        return;
+      }
+      // Enter on an empty heading goes back to normal text
+      const h = closest(/^H[1-6]$/);
+      if (h && !h.textContent.trim()) { e.preventDefault(); run("p"); }
+    }
+    if (e.key === "Tab") {
+      const cell = closest(/^(TD|TH)$/);
+      if (cell) {
+        e.preventDefault();
+        const cells = [...cell.closest("table").querySelectorAll("th,td")];
+        let i = cells.indexOf(cell) + (e.shiftKey ? -1 : 1);
+        if (i >= cells.length) {
+          const row = cell.closest("tr");
+          const nr = document.createElement("tr");
+          nr.innerHTML = [...row.cells].map(() => "<td><br></td>").join("");
+          (cell.closest("tbody") || cell.closest("table")).appendChild(nr);
+          cells.push(...nr.cells);
+        }
+        if (i >= 0) caretInto(cells[i]);
+        changed();
+      }
+    }
+  });
+  ed.addEventListener("click", (e) => { // Ctrl/Cmd+click opens a link
+    const link = e.target.closest("a");
+    if (link && (e.ctrlKey || e.metaKey)) window.open(link.href, "_blank", "noopener");
+  });
+
+  // ---- Visual ⇄ Markdown
+  document.querySelector(".wz-mode").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-mode]");
+    if (!b || b.dataset.mode === mode) return;
+    if (b.dataset.mode === "md") { mdBox.value = htmlToMd(ed); ed.hidden = true; mdBox.hidden = false; grow(mdBox); mdBox.focus(); }
+    else { setBody(mdBox.value); mdBox.hidden = true; ed.hidden = false; ed.focus(); }
+    mode = b.dataset.mode;
+    document.querySelectorAll(".wz-mode button").forEach((x) => x.classList.toggle("on", x === b));
+    document.querySelectorAll("#wz-tools [data-vis] button").forEach((x) => (x.disabled = mode === "md"));
+    bubble.hidden = true;
+  });
+  mdBox.addEventListener("input", () => { grow(mdBox); changed(); });
+
+  // ---- attachments
   const drawMedia = () => {
-    document.getElementById("media-list").innerHTML = media.length
+    $("media-list").innerHTML = media.length
       ? media.map((m, i) => `<div class="media-item"><span class="kind">${esc(m.type)}</span>
           <a href="${esc(safeUrl(m.url) || "#")}" target="_blank" rel="noopener">${esc(m.name || m.url)}</a>
           <button type="button" class="linkish" data-rm="${i}">Remove</button></div>`).join("")
       : `<p class="muted">Nothing attached yet.</p>`;
   };
   drawMedia();
-  document.getElementById("media-list").addEventListener("click", (e) => {
+  $("media-list").addEventListener("click", (e) => {
     const i = e.target.dataset.rm;
-    if (i !== undefined) { media.splice(+i, 1); drawMedia(); }
+    if (i !== undefined) { media.splice(+i, 1); drawMedia(); changed(); }
   });
-
-  document.getElementById("file").addEventListener("change", async (e) => {
-    const statusEl = document.getElementById("upload-status");
+  $("file").addEventListener("change", async (e) => {
+    const statusEl = $("upload-status");
     for (const original of e.target.files) {
-      statusEl.textContent = `Preparing ${original.name}…`;
-      const file = await shrinkImage(original);
-      if (file.size > MAX_FILE_MB * 1024 * 1024) {
-        toast(`${original.name} is bigger than ${MAX_FILE_MB} MB. For videos, upload to YouTube and add the link below.`, "error");
-        continue;
-      }
-      statusEl.textContent = `Uploading ${file.name}…`;
-      const path = `${state.me.id}/${Date.now()}-${file.name.replace(/[^\w.-]+/g, "_").slice(-80)}`;
-      const { error } = await sb.storage.from("media").upload(path, file, { contentType: file.type || undefined });
-      if (error) { toast(`${file.name}: ${error.message}`, "error"); continue; }
-      const { data } = sb.storage.from("media").getPublicUrl(path);
-      const t = file.type || "";
-      const type = t.startsWith("image/") ? "image" : t.startsWith("video/") ? "video" : t.startsWith("audio/") ? "audio" : "file";
-      media.push({ type, url: data.publicUrl, name: file.name, path });
-      drawMedia();
+      statusEl.textContent = `Uploading ${original.name}…`;
+      try {
+        const up = await uploadFile(original);
+        const t = up.file.type || "";
+        const type = t.startsWith("image/") ? "image" : t.startsWith("video/") ? "video" : t.startsWith("audio/") ? "audio" : "file";
+        media.push({ type, url: up.url, name: up.file.name, path: up.path });
+        drawMedia(); changed();
+      } catch (err) { toast(err.message, "error"); }
     }
     statusEl.textContent = "Upload finished.";
     e.target.value = "";
   });
-
-  document.getElementById("add-link").addEventListener("click", () => {
-    const url = safeUrl(document.getElementById("link-url").value.trim());
+  $("add-link").addEventListener("click", () => {
+    const url = safeUrl($("link-url").value.trim());
     if (!url) return toast("Please enter a valid http(s) link", "error");
-    media.push({ type: "link", url, name: document.getElementById("link-name").value.trim() || url });
-    document.getElementById("link-url").value = "";
-    document.getElementById("link-name").value = "";
-    drawMedia();
+    media.push({ type: "link", url, name: $("link-name").value.trim() || url });
+    $("link-url").value = ""; $("link-name").value = "";
+    drawMedia(); changed();
   });
+  document.querySelectorAll("input[name=wz-cat]").forEach((r) =>
+    r.addEventListener("change", () => { $("specialization").innerHTML = specOptions(r.value, ""); changed(); }));
+  $("specialization").addEventListener("change", changed);
 
-  document.querySelectorAll("input[name=category]").forEach((r) =>
-    r.addEventListener("change", () => {
-      document.getElementById("specialization").innerHTML = specOptions(r.value, "");
-    })
-  );
-
-  document.getElementById("toggle-preview").addEventListener("click", (e) => {
-    const body = document.getElementById("body");
-    const prev = document.getElementById("preview");
-    const showing = !prev.hidden;
-    if (!showing) prev.innerHTML = md(body.value) || `<p class="muted">Nothing to preview.</p>`;
-    prev.hidden = showing;
-    body.hidden = !showing;
-    e.target.textContent = showing ? "Preview" : "Back to editing";
-  });
-
-  onSubmit(document.getElementById("f"), async (d) => {
+  // ---- preview, then submit / publish
+  const collect = () => {
+    const category = document.querySelector("input[name=wz-cat]:checked")?.value;
+    const spec = $("specialization").value;
     const payload = {
-      title: d.title.trim(),
-      category: d.category,
-      specialization: SPECIALIZATIONS[d.category]?.includes(d.specialization) ? d.specialization : null,
-      summary: d.summary.trim() || null,
-      body: d.body.trim(),
+      title: titleEl.value.replace(/\s+/g, " ").trim(),
+      category,
+      specialization: SPECIALIZATIONS[category]?.includes(spec) ? spec : null,
+      summary: subEl.value.replace(/\s+/g, " ").trim() || null,
+      body: bodyText(),
       media,
     };
-    if (payload.title.length < 5) throw new Error("Title must be at least 5 characters.");
-    if (!["civil", "mechanical"].includes(payload.category)) throw new Error("Please choose a category.");
+    if (payload.title.length < 5) { titleEl.focus(); throw new Error("Please give your article a title (at least 5 characters)."); }
+    if (!["civil", "mechanical"].includes(category)) { document.querySelector(".wz-settings").scrollIntoView({ behavior: "smooth" }); throw new Error("Please choose the field (civil or mechanical) under Story settings."); }
     if (payload.body.length < 50 && !media.length) throw new Error("Please write at least a few sentences (50+ characters) or attach media.");
+    return payload;
+  };
 
-    const res = id
-      ? await sb.from("articles").update(payload).eq("id", id).select("id").single()
-      : await sb.from("articles").insert({ ...payload, author_id: state.me.id }).select("id").single();
-    if (res.error) throw res.error;
-    toast("Submitted for review — you'll see it published once approved.");
-    location.hash = "#/mine";
+  const showPreview = () => {
+    let p;
+    try { p = collect(); } catch (err) { return toast(err.message, "error"); }
+    const pa = { ...p, id, is_bot: false, author: state.me, author_id: state.me.id };
+    const images = p.media.filter(isImage);
+    const cover = images[0];
+    const rest = p.media.filter((m) => m !== cover);
+    const updating = id && a.status === "approved";
+    const primary = admin
+      ? `<button class="btn" type="button" data-go="approved">${updating ? "Update published article" : "Publish now"}</button>
+         ${updating ? "" : `<button class="btn ghost" type="button" data-go="pending" title="Keep it in the review queue without publishing">Save, don&#39;t publish</button>`}`
+      : `<button class="btn" type="button" data-go="pending">${id ? "Resubmit for review" : "Submit for review"}</button>`;
+    const bar = (where) => `<div class="wz-pbar ${where}">
+        <span class="wz-plabel"><b>Preview</b><small>How readers will see it</small></span><span class="grow"></span>
+        <button class="btn ghost" type="button" data-go="edit">← Keep editing</button>${primary}</div>`;
+    $("wz-preview-pane").innerHTML = `${bar("top")}
+      <article class="read wz-pread">
+        <header class="read-head">
+          <div class="meta">
+            <span class="kindtag member">Article</span>
+            <span class="tag ${p.category}">${catLabel(p.category)}</span>
+            ${p.specialization ? `<span class="spec">${esc(p.specialization)}</span>` : ""}
+          </div>
+          <h1 dir="auto">${esc(p.title)}</h1>
+          ${p.summary ? `<p class="lead" dir="auto">${esc(p.summary)}</p>` : ""}
+          <div class="byline">
+            ${avatarHtml(state.me, state.me.full_name)}
+            <div><div class="name">${esc(state.me.full_name)}${state.me.college_verified ? ` <span class="badge">✓ verified</span>` : ""}</div>
+            <div class="sub">${esc(state.me.specialization || state.me.stream || "")}${state.me.college ? ` · ${esc(state.me.college)}` : ""} · ${readMins(pa)} min read · ${fmtDate(new Date())}</div></div>
+          </div>
+        </header>
+        ${cover ? `<figure class="cover"><img src="${esc(safeUrl(cover.url))}" alt="${esc(cover.name || p.title)}"><figcaption>${esc(cover.name || "")}</figcaption></figure>` : ""}
+        <div class="prose" dir="auto">${md(p.body)}</div>
+        ${renderMedia(rest)}
+      </article>
+      ${bar("bottom")}`;
+    $("wz-write").hidden = true;
+    $("wz-preview-pane").hidden = false;
+    $("wz-preview").hidden = true;
+    document.querySelector(".wz-mode").hidden = true;
+    bubble.hidden = true;
+    window.scrollTo(0, 0);
+  };
+  $("wz-preview").addEventListener("click", showPreview);
+
+  let busy = false;
+  $("wz-preview-pane").addEventListener("click", async (e) => {
+    const b = e.target.closest("button[data-go]");
+    if (!b || busy) return;
+    if (b.dataset.go === "edit") {
+      $("wz-preview-pane").hidden = true; $("wz-write").hidden = false; $("wz-preview").hidden = false;
+      document.querySelector(".wz-mode").hidden = false;
+      window.scrollTo(0, 0);
+      return;
+    }
+    let payload;
+    try { payload = collect(); } catch (err) { return toast(err.message, "error"); }
+    if (admin) payload.status = b.dataset.go; // editors publish directly (the database allows this only for admins)
+    busy = true;
+    document.querySelectorAll("#wz-preview-pane button").forEach((x) => (x.disabled = true));
+    try {
+      const res = id
+        ? await sb.from("articles").update(payload).eq("id", id).select("id,status").single()
+        : await sb.from("articles").insert({ ...payload, author_id: state.me.id }).select("id,status").single();
+      if (res.error) throw res.error;
+      localStorage.removeItem(draftKey);
+      if (res.data.status === "approved") {
+        toast("Published. It's live now; the home page list and Google pages refresh within a few hours.");
+        location.hash = `#/article/${res.data.id}`;
+      } else {
+        toast(admin ? "Saved in the review queue (not published)." : "Submitted for review. You'll see it published once an editor approves it.");
+        location.hash = admin ? `#/article/${res.data.id}` : "#/mine";
+      }
+    } catch (err) {
+      toast(err.message || String(err), "error");
+      document.querySelectorAll("#wz-preview-pane button").forEach((x) => (x.disabled = false));
+    } finally { busy = false; }
   });
+
+  if (!a.title) titleEl.focus();
+  if (!ed.textContent.trim()) ed.classList.add("is-empty");
 }
 
 async function pageMine() {
@@ -1577,10 +2169,10 @@ async function adminArticleList(box, { status, src = "", q = "", limit, bulk = f
     const ids = sels();
     if (!ids.length || !confirm(`Delete ${ids.length} article${ids.length > 1 ? "s" : ""} permanently?`)) return;
     delBtn.disabled = true;
-    const { data: rows } = await sb.from("articles").select("media").in("id", ids);
+    const { data: rows } = await sb.from("articles").select("media,body,is_bot").in("id", ids);
     const { error: err } = await sb.from("articles").delete().in("id", ids);
     if (err) { toast(err.message, "error"); delBtn.disabled = false; return; }
-    const paths = (rows || []).flatMap((r) => (r.media || []).map((m) => m.path)).filter(Boolean);
+    const paths = (rows || []).flatMap((r) => (r.is_bot ? (r.media || []).map((m) => m.path).filter(Boolean) : articleFilePaths(r)));
     if (paths.length) await sb.storage.from("media").remove(paths);
     toast(`Deleted ${ids.length} article${ids.length > 1 ? "s" : ""}`);
     reload();

@@ -99,6 +99,13 @@ function highlightsOf(body) {
     .sort((p, q) => q.score - p.score).slice(0, n).sort((p, q) => p.i - q.i).map((p) => p.x);
 }
 const imagesOf = (a) => (a.media || []).filter((m) => m && m.type === "image" && safeUrl(m.url));
+// Card picture: first attached photo, or for member articles the first photo inside the text
+const cardImages = (a) => {
+  const m = imagesOf(a);
+  if (m.length || a.is_bot) return m.slice(0, 1);
+  const b = String(a.body || "").match(/!\[([^\]]*)\]\((https:[^)\s]+)\)/);
+  return b && safeUrl(b[2]) ? [{ type: "image", url: b[2], name: b[1] }] : [];
+};
 
 // Same preview rule as the site: visitors who aren't signed in see the first ~40% of longer articles.
 // The static page shows exactly what a visitor sees, so search engines and readers get the same thing.
@@ -136,6 +143,7 @@ function inline(s) {
     return url ? `<a href="${esc(url)}" rel="nofollow noopener" target="_blank">${t}</a>` : t;
   });
   s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/__([^_]+)__/g, "<strong>$1</strong>")
+    .replace(/~~([^~]+)~~/g, "<del>$1</del>")
     .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>").replace(/(^|\W)_([^_\s][^_]*)_(?=\W|$)/g, "$1<em>$2</em>");
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[i]}</code>`);
 }
@@ -151,6 +159,13 @@ function markdown(text) {
       const h = t.match(/^(#{1,6})\s+(.*)$/);
       if (h && !t.includes("\n")) { const n = Math.min(4, Math.max(2, h[1].length + 1)); html.push(`<h${n}>${inline(h[2])}</h${n}>`); continue; }
       const lines = t.split("\n");
+      if (/^(-{3,}|\*{3,}|_{3,})$/.test(t)) { html.push("<hr>"); continue; }
+      if (lines.length >= 2 && lines.every((l) => /^\s*\|.*\|\s*$/.test(l)) && /^\s*\|[\s:|-]+\|\s*$/.test(lines[1])) {
+        const cells = (l) => l.trim().slice(1, -1).split("|").map((c) => inline(c.trim()));
+        const body = lines.slice(2).map((l) => `<tr>${cells(l).map((c) => `<td>${c}</td>`).join("")}</tr>`).join("");
+        html.push(`<div class="table-wrap"><table><thead><tr>${cells(lines[0]).map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div>`);
+        continue;
+      }
       if (lines.every((l) => /^\s*[-*+]\s+/.test(l))) { html.push(`<ul>${lines.map((l) => `<li>${inline(l.replace(/^\s*[-*+]\s+/, ""))}</li>`).join("")}</ul>`); continue; }
       if (lines.every((l) => /^\s*\d+[.)]\s+/.test(l))) { html.push(`<ol>${lines.map((l) => `<li>${inline(l.replace(/^\s*\d+[.)]\s+/, ""))}</li>`).join("")}</ol>`); continue; }
       if (lines.every((l) => /^>/.test(l))) { html.push(`<blockquote><p>${inline(lines.map((l) => l.replace(/^>\s?/, "")).join(" "))}</p></blockquote>`); continue; }
@@ -407,7 +422,7 @@ await writeFile(path.join(ROOT, "feed.json"), JSON.stringify({
   items: articles.slice(0, FEED_SIZE).map((a) => ({
     id: a.id, title: a.title, summary: a.summary, category: a.category, specialization: a.specialization, author_id: a.author_id,
     is_bot: a.is_bot, source_url: a.source_url, published_at: a.published_at,
-    media: imagesOf(a).slice(0, 1), mins: readMins(a), body: sourceLine(a.body),
+    media: cardImages(a), mins: readMins(a), body: sourceLine(a.body),
     author: a.author ? { full_name: a.author.full_name, college: a.author.college, avatar_url: a.author.avatar_url || null } : null,
   })),
 }));
