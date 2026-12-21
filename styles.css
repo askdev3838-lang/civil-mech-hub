@@ -757,3 +757,33 @@ button.stat { font: inherit; color: inherit; text-align: left; cursor: pointer; 
 }
 .ach-row .row-x { grid-column: 5; grid-row: 1; }
 @media (max-width: 760px) { .ach-row .row-x { grid-column: 3; grid-row: 1; } }
+/* follows & reactions */
+.follow-btn { min-width: 108px; justify-content: center; }
+.follow-btn.following:hover { color: var(--danger); border-color: #e2bcb0; }
+.ps-social { display: contents; }
+.stat-link { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; text-decoration: underline;
+  text-decoration-color: var(--line-2); text-underline-offset: 4px; }
+.stat-link:hover { color: var(--brand); text-decoration-color: currentColor; }
+.react { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 26px 0 6px; padding: 14px 16px;
+  background: var(--paper); border: 1px solid var(--line-2); border-radius: 10px; }
+.react-q { font-weight: 600; margin-right: 4px; }
+.react-b { display: inline-flex; align-items: center; gap: 6px; height: 38px; padding: 0 16px; border: 1px solid var(--line-2);
+  border-radius: 99px; background: var(--bg); font: 600 .95rem var(--sans); color: var(--ink); cursor: pointer;
+  transition: transform .12s var(--ease), background .15s, border-color .15s; }
+.react-b:hover:not(:disabled) { border-color: var(--brand); transform: translateY(-1px); }
+.react-b:active:not(:disabled) { transform: scale(.96); }
+.react-b.on { background: var(--brand-soft); border-color: var(--brand); color: var(--brand); }
+.react-b.on.down { background: var(--soft); border-color: var(--ink-2); color: var(--ink-2); }
+.react-b:disabled { cursor: default; opacity: .85; }
+.react-note { flex-basis: 100%; }
+dialog.people { width: min(480px, calc(100vw - 32px)); max-height: 80vh; padding: 0; border: 1px solid var(--line-2); border-radius: 12px;
+  background: var(--paper); color: var(--ink); box-shadow: 0 24px 60px -20px rgba(0, 0, 0, .5); }
+dialog.people::backdrop { background: rgba(43, 33, 24, .45); }
+.people-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--paper); }
+.people-head h3 { margin: 0; font-family: var(--display); font-size: 1.1rem; }
+dialog.people ul { list-style: none; margin: 0; padding: 6px 8px 12px; }
+dialog.people li { display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 8px; }
+dialog.people li:hover { background: var(--bg); }
+dialog.people .pp { flex: 1; min-width: 0; }
+dialog.people .pp a { text-decoration: none; }
+.people-empty { padding: 24px 18px; margin: 0; }

@@ -497,6 +497,7 @@ const KIND_INFO = {
   rnd: "R&D news: new discoveries and technology from university and government labs (MIT, ETH Zürich, NIST, ScienceDaily, Tech Xplore), summarised with a link to the full story.",
   patent: "Patents: newly granted patents and inventions in civil and mechanical engineering from around the world.",
   member: "Member articles: written by CoreEngineers members (students and engineers) and checked by our editors before publishing.",
+  following: "Following: new articles from the authors you follow. Follow someone from their profile or the end of their article.",
 };
 
 // Profile photo, or initials when there is none
@@ -548,7 +549,7 @@ async function pageHome() {
   const p = qs();
   const f = { cat: p.get("cat") || "", spec: p.get("spec") || "", kind: p.get("kind") || "", q: p.get("q") || "" };
   if (!SPECIALIZATIONS[f.cat]) { f.cat = ""; f.spec = ""; }
-  if (!["research", "rnd", "patent", "member"].includes(f.kind)) f.kind = "";
+  if (!["research", "rnd", "patent", "member", "following"].includes(f.kind) || (f.kind === "following" && !state.session)) f.kind = "";
   const page = Math.max(0, parseInt(p.get("page") || "0", 10) || 0);
   const link = (o) => {
     const n = new URLSearchParams();
@@ -591,6 +592,7 @@ async function pageHome() {
           ${tab("R&amp;D news", { kind: f.kind === "rnd" ? "" : "rnd" }, f.kind === "rnd", KIND_INFO.rnd)}
           ${tab("Patents", { kind: f.kind === "patent" ? "" : "patent" }, f.kind === "patent", KIND_INFO.patent)}
           ${tab("Member articles", { kind: f.kind === "member" ? "" : "member" }, f.kind === "member", KIND_INFO.member)}
+          ${state.session ? tab("★ Following", { kind: f.kind === "following" ? "" : "following" }, f.kind === "following", KIND_INFO.following) : ""}
         </div>
         ${note.length ? `<p class="tab-note">${note.map(esc).join(" ")}</p>` : ""}
         ${f.cat ? `<div class="filters"><select id="spec" aria-label="Specialization">
@@ -634,6 +636,7 @@ async function pageHome() {
   const feed = !f.cat && !f.kind && !f.q && !isAdmin() ? await loadFeed() : null;
   const fromFeed = feed && ((page + 1) * PAGE_SIZE <= feed.items.length || feed.items.length === feed.total);
   const q = cleanQ(f.q);
+  const followIds = f.kind === "following" ? [...(await loadMyFollows())] : [];
   // mode "fts": full-text search (finds word forms in the whole text); "like": plain matching, also for parts of words
   const build = (mode) => {
     let query = sb
@@ -645,6 +648,7 @@ async function pageHome() {
     if (f.cat) query = query.eq("category", f.cat);
     if (f.spec) query = query.eq("specialization", f.spec);
     if (f.kind === "member") query = query.eq("is_bot", false);
+    if (f.kind === "following") query = query.in("author_id", followIds.length ? followIds : ["00000000-0000-0000-0000-000000000000"]);
     if (f.kind === "research") query = query.eq("is_bot", true).ilike("source_url", "%mdpi.com%");
     if (f.kind === "patent") query = query.eq("is_bot", true).or("title.ilike.%patent%,source_url.ilike.%ipwatchdog%");
     if (f.kind === "rnd") query = query.eq("is_bot", true).not("source_url", "ilike", "%mdpi.com%").not("title", "ilike", "%patent%");
@@ -674,7 +678,9 @@ async function pageHome() {
     `<b>${count || 0}</b> result${count === 1 ? "" : "s"} for <b>${esc(f.q)}</b> · <a href="${link({ q: "", page: "" })}">clear search</a>`;
   list.innerHTML = data.length
     ? data.map((a) => articleCard(a, words)).join("")
-    : `<div class="empty"><p>Nothing found.</p><p class="small">Try another specialization or tab${f.q ? ", or a different search" : ""}.</p></div>`;
+    : f.kind === "following" && !followIds.length
+      ? `<div class="empty"><p>You're not following anyone yet.</p><p class="small">Open a member's profile, or scroll to the end of an article you liked, and click <b>+ Follow</b>. Their new articles will show up here.</p><a class="btn" href="${link({ kind: "member", page: "" })}">Browse member articles</a></div>`
+      : `<div class="empty"><p>Nothing found.</p><p class="small">Try another specialization or tab${f.q ? ", or a different search" : ""}.</p></div>`;
   list.addEventListener("click", async (e) => {
     const id = e.target.dataset.delCard;
     if (id && (await deleteArticle(id))) pageHome();
@@ -740,7 +746,8 @@ async function pageArticle(id) {
            <p><a href="#/u/${a.author_id}"><b>${esc(a.author.full_name)}</b></a>${a.author.college_verified ? ` <span class="badge">✓ verified</span>` : ""}</p>
            ${a.author.headline ? `<p class="small">${esc(a.author.headline)}</p>` : ""}</div></div>
          <p class="small">${esc(a.author.specialization || a.author.stream)}<br>${esc(a.author.college)}<br>Class of ${esc(a.author.year_of_passing)}</p>
-         <p class="small"><a href="#/u/${a.author_id}">View profile and all articles →</a></p>`
+         <p class="small"><a href="#/u/${a.author_id}">View profile and all articles →</a></p>
+         <p>${followButton(a.author_id)}</p>`
       : `<p class="muted small">This member has left ${esc(CONFIG.SITE_NAME)}.</p>`;
   const shareUrl = encodeURIComponent(location.href), shareText = encodeURIComponent(a.title);
 
@@ -783,6 +790,7 @@ async function pageArticle(id) {
           </div>` : renderMedia(rest)}
         ${src && !pv.cut ? `<div class="source-box"><span>${a.is_bot ? `From <b>${esc(s.name)}</b>` : "Reference"}</span>
           <a class="btn small" href="${esc(src)}" target="_blank" rel="noopener">${s.kind === "research" ? "Read the full paper" : "Read the full story"} ↗</a></div>` : ""}
+        ${a.status === "approved" && !pv.cut ? `<div class="react" id="react" hidden></div>` : ""}
         <div class="actions">
           ${mine && !a.is_bot ? `<a class="btn ghost" href="#/edit/${a.id}">Edit</a>` : ""}
           ${isAdmin() && a.status !== "approved" ? `<button class="btn" data-act="approved">Approve &amp; publish</button>` : ""}
@@ -809,6 +817,8 @@ async function pageArticle(id) {
   });
   if (a.status === "approved") loadRelated(a);
   if (a.status === "approved") loadComments(a.id);
+  if (a.status === "approved") loadReactions(a);
+  wireFollow(app);
   setupTranslate(a);
 
   app.querySelectorAll("[data-act]").forEach((b) =>
@@ -1255,6 +1265,152 @@ async function pageRegister() {
         <p>We sent a confirmation link to <b>${esc(d.email)}</b>.<br>Click it to activate your account, then sign in.</p>
         <p class="muted small">Nothing after a few minutes? Check your spam folder.</p></div>`);
     }
+  });
+}
+
+// ------------------------------------------------------------------ follows & reactions (supabase/007_follows_reactions.sql)
+// Every part hides itself when the database update hasn't been run yet.
+let myFollows = null; // Set of member ids the signed-in member follows; .ready = false when 007 isn't there
+async function loadMyFollows(force = false) {
+  const uid = state.session?.user?.id;
+  if (!uid) return Object.assign(new Set(), { ready: false });
+  if (myFollows && myFollows.uid === uid && !force) return myFollows;
+  const { data, error } = await sb.from("follows").select("followee_id").eq("follower_id", uid).limit(2000);
+  myFollows = Object.assign(new Set(error ? [] : data.map((r) => r.followee_id)), { uid, ready: !error });
+  return myFollows;
+}
+
+// A Follow button for member `uid`; call wireFollow(root) after the HTML is on the page
+const followButton = (uid, cls = "small") => uid ? `<button type="button" class="btn ${cls} follow-btn" data-follow="${esc(uid)}" hidden>Follow</button>` : "";
+async function wireFollow(root) {
+  const btns = [...root.querySelectorAll("[data-follow]")];
+  if (!btns.length) return;
+  const signedIn = !!state.session;
+  const set = signedIn ? await loadMyFollows() : null;
+  if (signedIn && !set.ready) return; // 007 not run yet: keep hidden
+  if (!signedIn) { // show the button anyway; clicking asks to sign in (only if follows exist in the database)
+    const { error, count } = await sb.from("follows").select("follower_id", { head: true, count: "exact" }).limit(1);
+    if (error || count == null) return;
+  }
+  const paint = (b) => {
+    const on = !!set?.has(b.dataset.follow);
+    b.textContent = on ? "✓ Following" : "+ Follow";
+    b.classList.toggle("ghost", on);
+    b.classList.toggle("following", on);
+    b.title = on ? "Click to unfollow" : "Get this author's new articles in your Following tab";
+  };
+  for (const b of btns) {
+    if (b.dataset.follow === state.session?.user?.id) { b.remove(); continue; }
+    b.hidden = false;
+    paint(b);
+    b.addEventListener("click", async () => {
+      if (!state.session) { toast("Sign in to follow authors."); location.hash = "#/login"; return; }
+      const uid = b.dataset.follow, me = state.session.user.id, on = set.has(uid);
+      b.disabled = true;
+      const { error } = on
+        ? await sb.from("follows").delete().eq("follower_id", me).eq("followee_id", uid)
+        : await sb.from("follows").insert({ follower_id: me, followee_id: uid });
+      b.disabled = false;
+      if (error && !/duplicate/i.test(error.message)) return toast(error.message, "error");
+      if (on) set.delete(uid); else set.add(uid);
+      document.querySelectorAll(`[data-follow="${CSS.escape(uid)}"]`).forEach(paint);
+      document.dispatchEvent(new CustomEvent("follow-change", { detail: { uid, on: !on } }));
+      toast(on ? "Unfollowed" : "Following. Their new articles appear in your Following tab on the home page.");
+    });
+  }
+}
+
+// Followers / following list in a pop-up
+async function showPeople(uid, which) {
+  const followers = which === "followers";
+  const rel = followers ? "p:profiles!follows_follower_id_fkey" : "p:profiles!follows_followee_id_fkey";
+  const { data, error } = await sb.from("follows").select(`created_at, ${rel}(id,full_name,avatar_url,headline,specialization,stream,college_verified)`)
+    .eq(followers ? "followee_id" : "follower_id", uid).order("created_at", { ascending: false }).limit(300);
+  if (error) return toast(error.message, "error");
+  const people = (data || []).map((r) => r.p).filter(Boolean);
+  const dlg = document.createElement("dialog");
+  dlg.className = "people";
+  dlg.innerHTML = `<div class="people-head"><h3>${followers ? "Followers" : "Following"} · ${people.length}</h3>
+      <button type="button" class="row-x" data-close aria-label="Close">✕</button></div>
+    ${people.length ? `<ul>${people.map((p) => `<li>${avatarHtml(p, p.full_name)}
+        <div class="pp"><a href="#/u/${p.id}"><b>${esc(p.full_name)}</b></a>${p.college_verified ? ` <span class="badge">✓</span>` : ""}
+          <div class="muted small">${esc(p.headline || p.specialization || p.stream || "")}</div></div>
+        ${followButton(p.id)}</li>`).join("")}</ul>`
+      : `<p class="muted people-empty">${followers ? "No followers yet." : "Not following anyone yet."}</p>`}`;
+  document.body.appendChild(dlg);
+  dlg.addEventListener("close", () => dlg.remove());
+  dlg.addEventListener("click", (e) => {
+    if (e.target === dlg || e.target.closest("[data-close]") || e.target.closest("a[href^='#/u/']")) dlg.close();
+  });
+  dlg.showModal();
+  wireFollow(dlg);
+}
+
+// Profile: follower / following counts, likes received and the Follow button
+async function loadProfileSocial(p, list) {
+  const slot = document.getElementById("profile-social");
+  if (!slot) return;
+  const head = (q) => q.select("follower_id", { count: "exact", head: true });
+  const [fr, fg, st] = await Promise.all([
+    head(sb.from("follows")).eq("followee_id", p.id),
+    head(sb.from("follows")).eq("follower_id", p.id),
+    list.length ? sb.from("article_stats").select("likes").in("article_id", list.map((a) => a.id)) : Promise.resolve({ data: [] }),
+  ]);
+  if (fr.error || fg.error || fr.count == null || fg.count == null) return; // 007 not run yet
+  let followers = fr.count || 0;
+  const likes = (st.data || []).reduce((n, r) => n + (r.likes || 0), 0);
+  const draw = () => {
+    slot.innerHTML = `<div><dt>Followers</dt><dd><button type="button" class="stat-link" data-people="followers">${followers}</button></dd></div>
+      <div><dt>Following</dt><dd><button type="button" class="stat-link" data-people="following">${fg.count || 0}</button></dd></div>
+      ${list.length ? `<div><dt>Likes received</dt><dd>${likes}</dd></div>` : ""}`;
+  };
+  draw();
+  slot.hidden = false;
+  slot.addEventListener("click", (e) => { const b = e.target.closest("[data-people]"); if (b) showPeople(p.id, b.dataset.people); });
+  document.addEventListener("follow-change", function onChange(e) {
+    if (!slot.isConnected) return document.removeEventListener("follow-change", onChange);
+    if (e.detail.uid === p.id) { followers += e.detail.on ? 1 : -1; draw(); }
+  });
+}
+
+// Article: 👍 / 👎 (dislike numbers only for the author and editors)
+async function loadReactions(a) {
+  const box = document.getElementById("react");
+  if (!box) return;
+  const uid = state.session?.user?.id;
+  const [st, mine] = await Promise.all([
+    sb.from("article_stats").select("likes,dislikes").eq("article_id", a.id).maybeSingle(),
+    uid ? sb.from("article_reactions").select("value").eq("article_id", a.id).eq("user_id", uid).maybeSingle() : Promise.resolve({ data: null }),
+  ]);
+  if (st.error) return box.remove(); // 007 not run yet
+  let likes = st.data?.likes || 0, dislikes = st.data?.dislikes || 0, my = mine.data?.value || 0;
+  const own = !!uid && uid === a.author_id;
+  const seeDislikes = own || isAdmin();
+  const draw = () => {
+    box.innerHTML = `<span class="react-q">${own ? "Readers' reactions" : "Was this article useful?"}</span>
+      <button type="button" class="react-b ${my === 1 ? "on" : ""}" data-v="1" aria-pressed="${my === 1}" title="${own ? "Likes" : "Like"}" ${own ? "disabled" : ""}>👍 <span>${likes}</span></button>
+      <button type="button" class="react-b ${my === -1 ? "on down" : ""}" data-v="-1" aria-pressed="${my === -1}" title="${own ? "Dislikes" : "Dislike"}" ${own ? "disabled" : ""}>👎${seeDislikes ? ` <span>${dislikes}</span>` : ""}</button>
+      ${seeDislikes ? `<span class="muted small react-note">Dislike numbers are shown only to the author and editors.</span>` : ""}`;
+  };
+  draw();
+  box.hidden = false;
+  let busy = false;
+  box.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-v]");
+    if (!b || b.disabled || busy) return;
+    if (!uid) { toast("Sign in to like or dislike articles."); location.hash = "#/login"; return; }
+    const v = +b.dataset.v, before = { likes, dislikes, my };
+    const next = my === v ? 0 : v; // clicking again takes it back
+    likes += (next === 1) - (my === 1);
+    dislikes += (next === -1) - (my === -1);
+    my = next;
+    draw();
+    busy = true;
+    const { error } = next === 0
+      ? await sb.from("article_reactions").delete().eq("article_id", a.id).eq("user_id", uid)
+      : await sb.from("article_reactions").upsert({ article_id: a.id, user_id: uid, value: next });
+    busy = false;
+    if (error) { ({ likes, dislikes, my } = before); draw(); toast(error.message, "error"); }
   });
 }
 
@@ -2340,7 +2496,7 @@ async function pageProfile(id) {
           ${li ? `<a class="btn small ghost" href="${esc(li)}" target="_blank" rel="noopener nofollow">LinkedIn ↗</a>` : ""}
           ${web ? `<a class="btn small ghost" href="${esc(web)}" target="_blank" rel="noopener nofollow">Website ↗</a>` : ""}
           ${extraLinks.map((l) => `<a class="btn small ghost" href="${esc(safeUrl(l.url))}" target="_blank" rel="noopener nofollow">${esc(l.label || (LINK_KINDS[l.kind] || LINK_KINDS.other)[0])} ↗</a>`).join("")}
-          ${own ? `<a class="btn small" href="#/profile">Edit profile</a><a class="btn small ghost" href="#/mine">My articles &amp; drafts</a>` : ""}
+          ${own ? `<a class="btn small" href="#/profile">Edit profile</a><a class="btn small ghost" href="#/mine">My articles &amp; drafts</a>` : followButton(p.id)}
         </div>
       </div>
       <dl class="profile-stats">
@@ -2348,6 +2504,7 @@ async function pageProfile(id) {
         <div><dt>Minutes of reading</dt><dd>${mins}</dd></div>
         ${p.experience_years != null ? `<div><dt>Years of experience</dt><dd>${p.experience_years}</dd></div>` : ""}
         ${achs.length ? `<div><dt>Achievements</dt><dd>${achs.length}</dd></div>` : ""}
+        <div id="profile-social" class="ps-social" hidden></div>
       </dl>
     </section>
     <div class="profile-grid">
@@ -2373,6 +2530,8 @@ async function pageProfile(id) {
       </div>
     </div>
   </div>`);
+  loadProfileSocial(p, list);
+  wireFollow(app);
 }
 
 async function pageProfileEdit() {
