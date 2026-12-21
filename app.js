@@ -2245,9 +2245,30 @@ const storagePath = (url) => { const m = String(url || "").split("/storage/v1/ob
 const parseSkills = (v) => [...new Set(String(v || "").split(",").map((x) => x.trim().replace(/\s+/g, " ")).filter(Boolean))]
   .slice(0, 15).map((x) => x.slice(0, 40));
 
+// Achievements and extra links on profiles (supabase/006_profile_achievements.sql)
+const ACH_KINDS = {
+  award: ["🏆", "Award"], certification: ["📜", "Certification"], publication: ["📄", "Publication"],
+  project: ["🏗", "Project"], patent: ["💡", "Patent"], other: ["⭐", "Achievement"],
+};
+const LINK_KINDS = {
+  github: ["GitHub", /(^|\.)github\.com$/], scholar: ["Google Scholar", /^scholar\.google\./],
+  researchgate: ["ResearchGate", /(^|\.)researchgate\.net$/], orcid: ["ORCID", /(^|\.)orcid\.org$/],
+  x: ["X / Twitter", /(^|\.)(x|twitter)\.com$/], youtube: ["YouTube", /(^|\.)(youtube\.com|youtu\.be)$/],
+  instagram: ["Instagram", /(^|\.)instagram\.com$/], portfolio: ["Portfolio", null], other: ["Link", null],
+};
+function linkKindOf(u) {
+  try {
+    const h = new URL(u).hostname.replace(/^www\./, "");
+    for (const [k, [, re]] of Object.entries(LINK_KINDS)) if (re && re.test(h)) return k;
+  } catch { /* not a link yet */ }
+  return null;
+}
+const withHttps = (u) => (u && !/^[a-z]+:\/\//i.test(u) ? "https://" + u : u);
+
 function profileCompleteness(p) {
   const checks = [["a photo", p.avatar_url], ["a headline", p.headline], ["an About section", p.bio], ["your specialization", p.specialization],
-    ["your workplace", p.organization], ["your city", p.city], ["skills", (p.skills || []).length], ["your LinkedIn", p.linkedin_url]];
+    ["your workplace", p.organization], ["your city", p.city], ["skills", (p.skills || []).length], ["your LinkedIn", p.linkedin_url],
+    ...("achievements" in p ? [["an achievement", (p.achievements || []).length]] : [])];
   const missing = checks.filter(([, v]) => !v).map(([k]) => k);
   return { pct: Math.round((100 * (checks.length - missing.length)) / checks.length), missing };
 }
@@ -2288,6 +2309,16 @@ async function pageProfile(id) {
   const li = p.linkedin_url && safeUrl(p.linkedin_url), web = p.website_url && safeUrl(p.website_url);
   const comp = own ? profileCompleteness(p) : null;
   const first = esc(p.full_name.split(" ")[0]);
+  const extraLinks = (Array.isArray(p.links) ? p.links : []).filter((l) => l && safeUrl(l.url));
+  const achs = (Array.isArray(p.achievements) ? p.achievements : []).filter((x) => x && x.title)
+    .sort((x, y) => (+y.year || 0) - (+x.year || 0));
+  const achHtml = achs.length ? `<ul class="ach-list">${achs.map((x) => {
+      const [icon, label] = ACH_KINDS[x.kind] || ACH_KINDS.other;
+      const u = x.url && safeUrl(x.url);
+      return `<li class="ach"><span class="ach-ic" aria-hidden="true">${icon}</span><div>
+        <div class="ach-t" dir="auto">${u ? `<a href="${esc(u)}" target="_blank" rel="noopener nofollow">${esc(x.title)} ↗</a>` : esc(x.title)}</div>
+        <div class="ach-m">${label}${x.org ? ` · ${esc(x.org)}` : ""}${x.year ? ` · ${esc(x.year)}` : ""}</div></div></li>`;
+    }).join("")}</ul>` : "";
 
   view(`<div class="profile">
     ${own && comp.pct < 100 ? `<div class="notice profile-nudge">
@@ -2308,6 +2339,7 @@ async function pageProfile(id) {
         <div class="profile-links">
           ${li ? `<a class="btn small ghost" href="${esc(li)}" target="_blank" rel="noopener nofollow">LinkedIn ↗</a>` : ""}
           ${web ? `<a class="btn small ghost" href="${esc(web)}" target="_blank" rel="noopener nofollow">Website ↗</a>` : ""}
+          ${extraLinks.map((l) => `<a class="btn small ghost" href="${esc(safeUrl(l.url))}" target="_blank" rel="noopener nofollow">${esc(l.label || (LINK_KINDS[l.kind] || LINK_KINDS.other)[0])} ↗</a>`).join("")}
           ${own ? `<a class="btn small" href="#/profile">Edit profile</a><a class="btn small ghost" href="#/mine">My articles &amp; drafts</a>` : ""}
         </div>
       </div>
@@ -2315,6 +2347,7 @@ async function pageProfile(id) {
         <div><dt>Articles</dt><dd>${list.length}</dd></div>
         <div><dt>Minutes of reading</dt><dd>${mins}</dd></div>
         ${p.experience_years != null ? `<div><dt>Years of experience</dt><dd>${p.experience_years}</dd></div>` : ""}
+        ${achs.length ? `<div><dt>Achievements</dt><dd>${achs.length}</dd></div>` : ""}
       </dl>
     </section>
     <div class="profile-grid">
@@ -2331,6 +2364,8 @@ async function pageProfile(id) {
         ${(p.skills || []).length ? `<section class="side-box"><h4>Skills</h4><div class="skill-chips">${p.skills.map((k) => `<span class="skill">${esc(k)}</span>`).join("")}</div></section>` : ""}
       </aside>
       <div class="profile-main">
+        ${achs.length ? `<h2 class="profile-h">Achievements &amp; certifications</h2>${achHtml}`
+          : own && "achievements" in p ? `<div class="notice ach-empty">🏆 <b>Add your achievements:</b> awards, certifications, publications, projects or patents. <a href="#/profile?s=ach">Add them now →</a></div>` : ""}
         <h2 class="profile-h">${own ? "Your published articles" : `Articles by ${first}`}</h2>
         <div class="list">${list.length
           ? list.map((a) => articleCard(a)).join("")
@@ -2349,6 +2384,19 @@ async function pageProfileEdit() {
   const years = [];
   for (let y = thisYear + 6; y >= thisYear - 50; y--) years.push(y);
   if (!years.includes(p.year_of_passing)) years.push(p.year_of_passing);
+  const hasExtra = "achievements" in p && "links" in p; // false until update 006 is run
+  const achRow = (x = {}) => `<div class="ach-row">
+      <select data-f="kind" aria-label="Type">${Object.entries(ACH_KINDS).map(([k, [i, l]]) => `<option value="${k}" ${x.kind === k ? "selected" : ""}>${i} ${k === "other" ? "Other" : l}</option>`).join("")}</select>
+      <input data-f="title" maxlength="150" aria-label="Title" placeholder="Title, e.g. Best paper award at NCRACE" value="${esc(x.title || "")}">
+      <input data-f="org" maxlength="120" aria-label="Given by" placeholder="Given by / issuer / journal" value="${esc(x.org || "")}">
+      <input data-f="year" inputmode="numeric" maxlength="4" aria-label="Year" placeholder="Year" value="${esc(x.year || "")}">
+      <input data-f="url" type="url" maxlength="300" aria-label="Link" placeholder="Link to certificate or paper (optional)" value="${esc(x.url || "")}">
+      <button type="button" class="row-x" data-rm-row title="Remove" aria-label="Remove">✕</button></div>`;
+  const linkRow = (x = {}) => `<div class="link-row">
+      <select data-f="kind" aria-label="Link type">${Object.entries(LINK_KINDS).map(([k, [l]]) => `<option value="${k}" ${x.kind === k ? "selected" : ""}>${k === "other" ? "Other" : l}</option>`).join("")}</select>
+      <input data-f="url" type="url" maxlength="300" aria-label="Link" placeholder="https://…" value="${esc(x.url || "")}">
+      <input data-f="label" maxlength="40" aria-label="Label" placeholder="Label (optional)" value="${esc(x.label || "")}">
+      <button type="button" class="row-x" data-rm-row title="Remove" aria-label="Remove">✕</button></div>`;
 
   view(`<div class="profile-edit">
     <div class="admin-head"><h1>Edit your profile</h1><a class="btn small ghost" href="#/u/${p.id}">View public profile</a></div>
@@ -2383,15 +2431,25 @@ async function pageProfileEdit() {
         </div>
         <div class="skill-chips" id="skill-preview"></div>
       </fieldset>
+      <fieldset class="step" id="ach">
+        <legend><span class="num">3</span> Achievements</legend>
+        <p class="muted small pe-hint">Awards, certifications (e.g. AutoCAD, PMP, GATE score), papers you published, projects you worked on, patents. Newest first on your profile.</p>
+        ${hasExtra ? `<div id="ach-rows">${(p.achievements || []).map(achRow).join("")}</div>
+        <button type="button" class="btn small ghost" id="ach-add">+ Add an achievement</button>`
+          : `<p class="notice small">Achievements can be added once the admin runs the site's database update 006.</p>`}
+      </fieldset>
       <fieldset class="step">
-        <legend><span class="num">3</span> Links</legend>
+        <legend><span class="num">4</span> Links</legend>
         <div class="two">
           <label><span>LinkedIn profile</span><input name="linkedin_url" type="url" maxlength="220" value="${esc(p.linkedin_url || "")}" placeholder="https://www.linkedin.com/in/your-name"></label>
           <label><span>Website or portfolio</span><input name="website_url" type="url" maxlength="300" value="${esc(p.website_url || "")}" placeholder="https://…"></label>
         </div>
+        ${hasExtra ? `<p class="muted small pe-hint">More links: GitHub, Google Scholar, ResearchGate, ORCID, YouTube… Paste a link and its type is picked for you.</p>
+        <div id="link-rows">${(p.links || []).map(linkRow).join("")}</div>
+        <button type="button" class="btn small ghost" id="link-add">+ Add a link</button>` : ""}
       </fieldset>
       <fieldset class="step">
-        <legend><span class="num">4</span> Education &amp; field</legend>
+        <legend><span class="num">5</span> Education &amp; field</legend>
         ${p.college_verified ? `<p class="notice small">✓ Your college is verified. If you change your college or country, the ✓ badge is removed until the editors check it again.</p>` : ""}
         <div class="two">
           <label><span>Country <span class="req">*</span></span><select name="country" id="country" required><option>${esc(p.country)}</option></select></label>
@@ -2405,7 +2463,7 @@ async function pageProfileEdit() {
         </div>
       </fieldset>
       <fieldset class="step">
-        <legend><span class="num">5</span> Account</legend>
+        <legend><span class="num">6</span> Account</legend>
         <p class="small">E-mail: <b>${esc(state.session.user.email)}</b> <span class="muted">(private, never shown on the site)</span></p>
         <p class="small"><a href="#/reset">Change your password</a></p>
       </fieldset>
@@ -2435,6 +2493,25 @@ async function pageProfileEdit() {
   const skillPreview = () => (document.getElementById("skill-preview").innerHTML = parseSkills(skills.value).map((k) => `<span class="skill">${esc(k)}</span>`).join(""));
   skills.addEventListener("input", skillPreview);
   skillPreview();
+
+  if (hasExtra) {
+    const addRow = (boxId, html, max, what) => {
+      const box = document.getElementById(boxId);
+      if (box.children.length >= max) return toast(`You can add up to ${max} ${what}.`, "error");
+      box.insertAdjacentHTML("beforeend", html);
+      box.lastElementChild.querySelector("input")?.focus();
+    };
+    document.getElementById("ach-add").addEventListener("click", () => addRow("ach-rows", achRow(), 20, "achievements"));
+    document.getElementById("link-add").addEventListener("click", () => addRow("link-rows", linkRow(), 8, "links"));
+    form.addEventListener("click", (e) => { if (e.target.closest("[data-rm-row]")) e.target.closest(".ach-row,.link-row").remove(); });
+    form.addEventListener("input", (e) => { // pick the link type from the address
+      if (e.target.dataset.f !== "url" || !e.target.closest(".link-row")) return;
+      const k = linkKindOf(withHttps(e.target.value.trim()));
+      if (k) e.target.closest(".link-row").querySelector("[data-f=kind]").value = k;
+    });
+    if (!(p.achievements || []).length) document.getElementById("ach-add").click();
+    if (qs().get("s") === "ach") setTimeout(() => document.getElementById("ach").scrollIntoView({ behavior: "smooth" }), 100);
+  }
 
   // Photo: cropped in the browser, uploaded only when the form is saved
   let newPhoto = null, removePhoto = false;
@@ -2466,6 +2543,30 @@ async function pageProfileEdit() {
     if ((d.college || "").trim().length < 3) throw new Error("Please enter your college.");
     if (!STREAMS.includes(d.stream)) throw new Error("Please choose your stream.");
 
+    const rows = (sel, fields) => [...form.querySelectorAll(sel)].map((r) =>
+      Object.fromEntries(fields.map((f) => [f, r.querySelector(`[data-f=${f}]`).value.trim()])));
+    const okUrl = (u) => /^https:\/\/[^\s<>"]{3,300}$/i.test(u);
+    const extra = {};
+    if (hasExtra) {
+      extra.achievements = rows(".ach-row", ["kind", "title", "org", "year", "url"])
+        .filter((x) => x.title || x.org || x.url || x.year)
+        .map((x, i) => {
+          const n = `Achievement ${i + 1}`;
+          if (x.title.length < 2) throw new Error(`${n}: please add a title.`);
+          if (x.year && !(/^\d{4}$/.test(x.year) && +x.year >= 1950 && +x.year <= thisYear + 1)) throw new Error(`${n}: the year should look like 2024.`);
+          const url = withHttps(x.url);
+          if (url && !okUrl(url)) throw new Error(`${n}: the link must start with https://`);
+          return Object.assign({ kind: ACH_KINDS[x.kind] ? x.kind : "other", title: x.title }, x.org && { org: x.org }, x.year && { year: x.year }, url && { url });
+        });
+      extra.links = rows(".link-row", ["kind", "url", "label"])
+        .filter((x) => x.url || x.label)
+        .map((x, i) => {
+          const url = withHttps(x.url);
+          if (!url || !okUrl(url)) throw new Error(`Link ${i + 1}: please enter a full link starting with https://`);
+          return Object.assign({ kind: LINK_KINDS[x.kind] ? x.kind : "other", url }, x.label && { label: x.label });
+        });
+    }
+
     let avatar_url = removePhoto ? null : p.avatar_url || null;
     if (newPhoto) {
       const ext = newPhoto.type === "image/png" ? "png" : "webp";
@@ -2490,6 +2591,7 @@ async function pageProfileEdit() {
       year_of_passing: parseInt(d.year_of_passing, 10),
       stream: d.stream,
       specialization: SPECIALIZATIONS[streamCat(d.stream)].includes(d.specialization) ? d.specialization : null,
+      ...extra,
     };
     const { error } = await sb.from("profiles").update(row).eq("id", p.id);
     if (error) {

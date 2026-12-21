@@ -728,3 +728,32 @@ button.stat { font: inherit; color: inherit; text-align: left; cursor: pointer; 
   .wz-grid { grid-template-columns: minmax(0, 1fr); gap: 24px; }
   .wz-side { position: static; max-height: none; overflow: visible; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
 }
+/* profile: achievements and extra links */
+.pe-hint { margin: -4px 0 12px; }
+.ach-row, .link-row { display: grid; gap: 8px; align-items: center; padding: 10px; margin-bottom: 8px; background: var(--paper);
+  border: 1px solid var(--line-2); border-radius: 8px; }
+.ach-row { grid-template-columns: 170px minmax(0, 2fr) minmax(0, 1.4fr) 76px 32px; }
+.ach-row [data-f=url] { grid-column: 2 / 5; }
+.link-row { grid-template-columns: 170px minmax(0, 2fr) minmax(0, 1fr) 32px; }
+.row-x { width: 32px; height: 32px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+.row-x:hover { background: #f6e3dc; color: var(--danger); border-color: #e2bcb0; }
+#ach-add, #link-add { margin-top: 2px; }
+.ach-list { list-style: none; padding: 0; margin: 0 0 34px; display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+.ach { display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; background: var(--paper); border: 1px solid var(--line-2);
+  border-radius: 10px; border-left: 3px solid var(--brass); }
+.ach-ic { font-size: 1.4rem; line-height: 1.2; }
+.ach-t { font-weight: 600; line-height: 1.35; }
+.ach-t a { text-decoration: none; }
+.ach-t a:hover { color: var(--brand); text-decoration: underline; }
+.ach-m { color: var(--muted); font-size: .85rem; margin-top: 3px; }
+.ach-empty { margin-bottom: 26px; }
+@media (max-width: 760px) {
+  .ach-row { grid-template-columns: minmax(0, 1fr) 90px 32px; }
+  .ach-row [data-f=kind] { grid-column: 1 / 3; }
+  .ach-row [data-f=title], .ach-row [data-f=org], .ach-row [data-f=url] { grid-column: 1 / -1; }
+  .ach-row [data-f=year] { grid-column: 1 / 2; }
+  .link-row { grid-template-columns: minmax(0, 1fr) 32px; }
+  .link-row [data-f=url], .link-row [data-f=label] { grid-column: 1 / 2; }
+}
+.ach-row .row-x { grid-column: 5; grid-row: 1; }
+@media (max-width: 760px) { .ach-row .row-x { grid-column: 3; grid-row: 1; } }
