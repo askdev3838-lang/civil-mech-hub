@@ -163,8 +163,8 @@ function markdown(text) {
 // ---------------------------------------------------------------- data
 async function fetchArticles() {
   const all = [];
-  const select = "id,title,category,specialization,summary,body,media,source_url,is_bot,published_at,updated_at," +
-    "author:profiles(full_name,college,stream,specialization)";
+  const select = "id,title,category,specialization,summary,body,media,source_url,is_bot,published_at,updated_at,author_id," +
+    "author:profiles(full_name,college,stream,specialization,avatar_url)";
   for (let from = 0; ; from += 1000) {
     const res = await fetch(`${SUPABASE_URL}/rest/v1/articles?select=${encodeURIComponent(select)}&status=eq.approved&order=published_at.desc`, {
       headers: { apikey: ANON_KEY, Authorization: `Bearer ${ANON_KEY}`, Range: `${from}-${from + 999}` },
@@ -294,7 +294,7 @@ function articlePage(a, related) {
   const about = a.is_bot
     ? (authors ? `<p><b>Authors</b><br>${esc(authors)}</p><p class="muted small">Summary of an open-access paper, shared with credit to its authors.</p>`
       : `<p class="muted small">Summary of a story from <b>${esc(s.name)}</b>. The full story is on their site.</p>`)
-    : a.author ? `<p><b>${esc(a.author.full_name)}</b></p><p class="small">${esc(a.author.specialization || a.author.stream || "")}${a.author.college ? `<br>${esc(a.author.college)}` : ""}</p>`
+    : a.author ? `<p><a href="../#/u/${a.author_id}"><b>${esc(a.author.full_name)}</b></a></p><p class="small">${esc(a.author.specialization || a.author.stream || "")}${a.author.college ? `<br>${esc(a.author.college)}` : ""}</p>`
       : `<p class="muted small">Former member</p>`;
   const figures = pv.cut ? [] : images.slice(1);
 
@@ -405,10 +405,10 @@ await writeFile(path.join(ROOT, "feed.json"), JSON.stringify({
   generated_at: new Date().toISOString(),
   total: articles.length,
   items: articles.slice(0, FEED_SIZE).map((a) => ({
-    id: a.id, title: a.title, summary: a.summary, category: a.category, specialization: a.specialization,
+    id: a.id, title: a.title, summary: a.summary, category: a.category, specialization: a.specialization, author_id: a.author_id,
     is_bot: a.is_bot, source_url: a.source_url, published_at: a.published_at,
     media: imagesOf(a).slice(0, 1), mins: readMins(a), body: sourceLine(a.body),
-    author: a.author ? { full_name: a.author.full_name, college: a.author.college } : null,
+    author: a.author ? { full_name: a.author.full_name, college: a.author.college, avatar_url: a.author.avatar_url || null } : null,
   })),
 }));
 

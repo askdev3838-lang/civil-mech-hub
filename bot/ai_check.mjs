@@ -1,0 +1,98 @@
+/**
+ * Free AI quality check for collected items, using GitHub Models.
+ *
+ * Inside GitHub Actions the built-in GITHUB_TOKEN can call GitHub Models for free
+ * (the workflow needs `permissions: models: read`). No account, key or card is needed.
+ * Free limits are small (about 150 requests a day for the "low" tier models), so items
+ * are checked in batches: a normal daily run uses 3–8 requests.
+ *
+ * aiReview(items) → Map(index → { keep, category, specialization, reason }) or null when the
+ * check is unavailable (no token, rate limit, outage). Callers must handle null.
+ *
+ * Environment: GITHUB_TOKEN (set by Actions), AI_MODEL (default openai/gpt-4.1-mini), AI_CHECK=off to skip.
+ */
+
+const ENDPOINT = "https://models.github.ai/inference/chat/completions";
+const MODEL = process.env.AI_MODEL || "openai/gpt-4.1-mini";
+const BATCH = 15;
+
+const SYSTEM = (specs) => `You are the editor of CoreEngineers, a website ONLY for civil engineering and mechanical engineering.
+You get a numbered list of news items and research papers. For each one decide if it belongs on the site.
+
+KEEP an item only if its main subject is civil or mechanical engineering, for example:
+- Civil: structures, bridges, buildings as structures, concrete and building materials, geotechnics, foundations, tunnels,
+  transportation and pavements, water resources, hydraulics, environmental engineering (water/wastewater treatment),
+  surveying, construction management, earthquake and coastal engineering, urban infrastructure.
+- Mechanical: machines, engines, turbines, thermal and heat transfer, fluid mechanics, HVAC, manufacturing, machining,
+  welding, additive manufacturing, materials and metallurgy for mechanical use, vehicles and powertrains, robotics hardware,
+  mechanical design, tribology, energy and power plant equipment.
+
+REJECT items whose main subject is:
+- electrical or electronic engineering (circuits, chips, semiconductors, power electronics, power grids, microgrids,
+  electricity markets, antennas, telecom, signal processing), computer science or AI/software as the main topic,
+- medicine, biology, biotech, pharma, health, chemistry or physics with no engineering application,
+- business, finance, stock prices, law, lawsuits, patents news about non-engineering fields, politics, war,
+- social science, sports, urban sociology, tourism, design/typeface/UX research,
+- anything where a civil or mechanical word only appears by accident (e.g. "beam" in gene editing, "transit" for data).
+If unsure, reject.
+
+For kept items, choose "category" ("civil" or "mechanical") and the best "specialization" from this list, or null if none fits:
+${JSON.stringify(specs)}
+
+Answer with JSON only: {"results":[{"n":<number>,"keep":true|false,"category":"civil"|"mechanical"|null,"specialization":<string or null>,"reason":"<max 12 words>"}]}
+Include every item exactly once.`;
+
+async function callModel(messages, token) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const r = await fetch(ENDPOINT, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ model: MODEL, messages, temperature: 0, max_tokens: 3000, response_format: { type: "json_object" } }),
+      signal: AbortSignal.timeout(90000),
+    });
+    if (r.status === 429) {
+      const wait = Math.min(65, Number(r.headers.get("retry-after")) || 20 * (attempt + 1));
+      if (wait > 60 && attempt) throw new Error("rate limited");
+      console.log(`  AI check: rate limited, waiting ${wait}s`);
+      await new Promise((res) => setTimeout(res, wait * 1000));
+      continue;
+    }
+    const text = await r.text();
+    if (!r.ok) throw new Error(`HTTP ${r.status} ${text.slice(0, 200)}`);
+    const content = JSON.parse(text).choices?.[0]?.message?.content || "";
+    return JSON.parse(content.replace(/^```(?:json)?\s*|\s*```$/g, ""));
+  }
+  throw new Error("rate limited");
+}
+
+/**
+ * items: [{ title, text, category, specialization }]
+ * specs: { civil: [...], mechanical: [...] }
+ */
+export async function aiReview(items, specs) {
+  const token = process.env.GITHUB_TOKEN || process.env.GH_MODELS_TOKEN || "";
+  if ((process.env.AI_CHECK || "").toLowerCase() === "off") return null;
+  if (!token) { console.log("AI check: no GITHUB_TOKEN, skipped"); return null; }
+  const valid = new Set([...specs.civil, ...specs.mechanical]);
+  const out = new Map();
+  try {
+    for (let i = 0; i < items.length; i += BATCH) {
+      const part = items.slice(i, i + BATCH);
+      const list = part.map((it, j) =>
+        `${i + j + 1}. TITLE: ${it.title}\n   TEXT: ${(it.text || "").replace(/\s+/g, " ").slice(0, 450)}\n   GUESS: ${it.category}/${it.specialization || "general"}`).join("\n");
+      const res = await callModel([{ role: "system", content: SYSTEM(specs) }, { role: "user", content: list }], token);
+      for (const x of res.results || []) {
+        const n = Number(x.n) - 1;
+        if (!(n >= i && n < i + part.length)) continue;
+        const category = x.category === "civil" || x.category === "mechanical" ? x.category : null;
+        const spec = valid.has(x.specialization) && specs[category]?.includes(x.specialization) ? x.specialization : null;
+        out.set(n, { keep: !!x.keep && !!category, category, specialization: spec, reason: String(x.reason || "").slice(0, 120) });
+      }
+      if (i + BATCH < items.length) await new Promise((res) => setTimeout(res, 4500)); // stay under 15 requests a minute
+    }
+  } catch (e) {
+    console.log(`AI check unavailable (${e.message})`);
+    return out.size ? out : null;
+  }
+  return out;
+}

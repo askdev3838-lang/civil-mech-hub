@@ -195,7 +195,7 @@ function renderNav() {
     : `${a("/write", `${pen} Write`, "write")}${a("/mine", "My articles", "hide-sm")}
        ${isAdmin() ? `<a href="#/admin" class="btn small brand">Admin panel</a>` : ""}
        <button class="linkish hide-sm" id="logout" type="button">Sign out</button>
-       <a href="#/mine" class="avatar" title="${esc(state.me?.full_name || "")}">${esc(initials(state.me?.full_name))}</a>`;
+       <a href="#/u/${state.me?.id || ""}" class="nav-avatar" title="Your profile: ${esc(state.me?.full_name || "")}">${avatarHtml(state.me, state.me?.full_name)}</a>`;
   document.getElementById("logout").onclick = async () => {
     await sb.auth.signOut();
     await refreshMe();
@@ -204,12 +204,134 @@ function renderNav() {
 }
 
 // One search box in the header for everyone: readers search the site, the admin searches all articles.
-document.getElementById("global-search").addEventListener("submit", (e) => {
-  e.preventDefault();
-  const q = new FormData(e.target).get("q").trim();
-  const params = new URLSearchParams(q ? { q } : {});
-  location.hash = isAdmin() && inAdminArea() ? `#/admin/articles?${params}` : `#/${q ? "?" + params : ""}`;
-});
+// While typing it suggests topics and matching articles; empty, it shows recent searches and popular topics.
+const RECENT_KEY = "ce_recent_searches";
+const recentSearches = () => { try { return JSON.parse(localStorage.getItem(RECENT_KEY) || "[]").slice(0, 6); } catch { return []; } };
+function rememberSearch(q) {
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify([q, ...recentSearches().filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, 6))); } catch { /* private mode */ }
+}
+const searchWords = (q) => cleanQ(q || "").split(/\s+/).filter((w) => w.length >= 2 && !/^(amp|lt|gt|quot)$/i.test(w)).slice(0, 5);
+// Wrap the searched words in <mark> inside already-escaped text
+const markWords = (html, words) => words.length
+  ? html.replace(new RegExp(`(${words.map((w) => esc(w).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi"), "<mark>$1</mark>")
+  : html;
+const POPULAR_TOPICS = [
+  ["Structural", "civil", "Structural Engineering"], ["Concrete", "civil", "Concrete & Building Materials"],
+  ["Geotechnical", "civil", "Geotechnical Engineering"], ["Thermal", "mechanical", "Thermal Engineering"],
+  ["Manufacturing", "mechanical", "Manufacturing & Production"], ["Robotics", "mechanical", "Mechatronics & Robotics"],
+];
+const topicHref = (cat, spec) => `#/?cat=${cat}&spec=${encodeURIComponent(spec)}`;
+
+(function setupSearch() {
+  const form = document.getElementById("global-search");
+  const input = form.querySelector("input");
+  const pop = document.createElement("div");
+  pop.className = "gs-pop";
+  pop.id = "gs-pop";
+  pop.setAttribute("role", "listbox");
+  pop.hidden = true;
+  form.appendChild(pop);
+  input.setAttribute("role", "combobox");
+  input.setAttribute("aria-controls", "gs-pop");
+  input.setAttribute("aria-autocomplete", "list");
+  input.setAttribute("aria-expanded", "false");
+  let timer = null, seq = 0, active = -1;
+  const options = () => [...pop.querySelectorAll("a[href]")];
+  const show = (html) => {
+    pop.innerHTML = html;
+    pop.hidden = !html;
+    active = -1;
+    input.setAttribute("aria-expanded", String(!!html));
+  };
+  const close = () => { clearTimeout(timer); seq++; show(""); };
+  const adminSearch = () => isAdmin() && inAdminArea();
+
+  const showStart = () => {
+    if (adminSearch()) return close();
+    const rec = recentSearches();
+    show(`${rec.length ? `<div class="gs-sec"><div class="gs-h">Recent searches <button type="button" class="linkish" data-clear>Clear</button></div>
+        ${rec.map((r) => `<a class="gs-item" role="option" href="#/?q=${encodeURIComponent(r)}"><span class="gs-ic" aria-hidden="true">↺</span><span class="gs-t">${esc(r)}</span></a>`).join("")}</div>` : ""}
+      <div class="gs-sec"><div class="gs-h">Popular topics</div>
+        <div class="gs-chips">${POPULAR_TOPICS.map(([l, c, s]) => `<a class="spec" role="option" href="${topicHref(c, s)}">${esc(l)}</a>`).join("")}</div></div>
+      <div class="gs-foot muted">Tip: press <kbd>/</kbd> anywhere to search</div>`);
+  };
+
+  const suggest = () => {
+    clearTimeout(timer);
+    const q = input.value.trim();
+    if (!q) return showStart();
+    if (adminSearch()) return close();
+    const words = searchWords(q);
+    const my = ++seq;
+    timer = setTimeout(async () => {
+      const lower = q.toLowerCase();
+      const topics = Object.entries(SPECIALIZATIONS)
+        .flatMap(([c, list]) => list.map((s) => [c, s]))
+        .filter(([, s]) => s.toLowerCase().includes(lower) || words.some((w) => s.toLowerCase().startsWith(w.toLowerCase())))
+        .slice(0, 3);
+      let arts = [];
+      if (words.length) {
+        let qy = sb.from("articles").select("id,title,category,specialization,is_bot,source_url").eq("status", "approved");
+        for (const w of words) qy = qy.ilike("title", `%${w}%`);
+        const { data } = await qy.order("published_at", { ascending: false }).limit(6);
+        arts = data || [];
+      }
+      if (my !== seq || document.activeElement !== input) return; // a newer keystroke won
+      const href = `#/?q=${encodeURIComponent(q)}`;
+      show(`${topics.length ? `<div class="gs-sec"><div class="gs-h">Topics</div>
+          ${topics.map(([c, s]) => `<a class="gs-item" role="option" href="${topicHref(c, s)}"><span class="gs-ic" aria-hidden="true">#</span><span class="gs-t">${markWords(esc(s), words)}</span><span class="tag ${c}">${catLabel(c)}</span></a>`).join("")}</div>` : ""}
+        ${arts.length ? `<div class="gs-sec"><div class="gs-h">Articles</div>
+          ${arts.map((a) => { const s = sourceInfo(a); return `<a class="gs-item" role="option" href="#/article/${a.id}"><span class="kindtag ${s.kind}">${s.label}</span><span class="gs-t">${markWords(esc(a.title), words)}</span></a>`; }).join("")}</div>`
+          : `<div class="gs-empty muted small">No titles match yet. Search the full text instead:</div>`}
+        <a class="gs-all" role="option" href="${href}">Search all articles for “${esc(q)}” <span aria-hidden="true">→</span></a>`);
+    }, 220);
+  };
+
+  input.addEventListener("focus", suggest);
+  input.addEventListener("input", suggest);
+  input.addEventListener("keydown", (e) => {
+    const opts = options();
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      if (!opts.length) return;
+      e.preventDefault();
+      active = (active + (e.key === "ArrowDown" ? 1 : -1) + opts.length) % opts.length;
+      opts.forEach((o, i) => o.classList.toggle("active", i === active));
+      opts[active].scrollIntoView({ block: "nearest" });
+    } else if (e.key === "Enter" && active >= 0 && opts[active]) {
+      e.preventDefault();
+      const h = opts[active].getAttribute("href");
+      close(); input.blur();
+      location.hash = h;
+    } else if (e.key === "Escape") {
+      close(); input.blur();
+    }
+  });
+  pop.addEventListener("mousedown", (e) => e.preventDefault()); // keep focus so the click lands
+  pop.addEventListener("click", (e) => {
+    if (e.target.closest("[data-clear]")) { localStorage.removeItem(RECENT_KEY); showStart(); return; }
+    const a = e.target.closest("a[href]");
+    if (a) { const q = new URLSearchParams(a.getAttribute("href").split("?")[1] || "").get("q"); if (q) rememberSearch(q); close(); input.blur(); }
+  });
+  input.addEventListener("blur", () => setTimeout(close, 120));
+  window.addEventListener("hashchange", close);
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target;
+    if (t.isContentEditable || /^(input|textarea|select)$/i.test(t.tagName)) return;
+    e.preventDefault();
+    input.focus();
+    input.select();
+  });
+
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const q = new FormData(form).get("q").trim();
+    const params = new URLSearchParams(q ? { q } : {});
+    if (q && !adminSearch()) rememberSearch(q);
+    close(); input.blur();
+    location.hash = adminSearch() ? `#/admin/articles?${params}` : `#/${q ? "?" + params : ""}`;
+  });
+})();
 
 // ------------------------------------------------------------------ universities (for registration)
 let uniCache = null;
@@ -365,19 +487,40 @@ function previewOf(body) {
   return text.length < body.length - 20 ? { text, cut: true } : { text: body, cut: false };
 }
 
+// What each home tab means (shown as a tooltip and under the tabs when active)
+const CAT_INFO = {
+  civil: "Civil engineering: structures, geotechnics, transport, water, environment, construction and building materials.",
+  mechanical: "Mechanical engineering: thermal, design, manufacturing, vehicles, robotics, fluids, HVAC, energy and materials.",
+};
+const KIND_INFO = {
+  research: "Research papers: peer-reviewed, open-access papers from MDPI journals, with the abstract, figures and usually the full text.",
+  rnd: "R&D news: new discoveries and technology from university and government labs (MIT, ETH Zürich, NIST, ScienceDaily, Tech Xplore), summarised with a link to the full story.",
+  patent: "Patents: newly granted patents and inventions in civil and mechanical engineering from around the world.",
+  member: "Member articles: written by CoreEngineers members (students and engineers) and checked by our editors before publishing.",
+};
+
+// Profile photo, or initials when there is none
+function avatarHtml(p, name, cls = "") {
+  const url = p?.avatar_url && safeUrl(p.avatar_url);
+  return url
+    ? `<img class="avatar ${cls}" src="${esc(url)}" alt="" loading="lazy">`
+    : `<span class="avatar ${cls}">${esc(initials(name || p?.full_name))}</span>`;
+}
+
 // ------------------------------------------------------------------ pages
-function articleCard(a) {
+function articleCard(a, words = []) {
   const s = sourceInfo(a);
   const img = (a.media || []).find(isImage);
+  const authorHref = !a.is_bot && a.author_id ? `#/u/${a.author_id}` : "";
   return `<article class="card ${img ? "has-thumb" : ""}">
     ${img ? `<a class="thumb" href="#/article/${a.id}" tabindex="-1" aria-hidden="true"><img src="${esc(safeUrl(img.url))}" alt="" loading="lazy" referrerpolicy="no-referrer"></a>` : ""}
     <div class="who">
-      <span class="avatar sm ${a.is_bot ? "src" : ""}">${esc(initials(s.name))}</span>
-      <span>${esc(s.name)}</span>
+      ${avatarHtml(a.is_bot ? null : a.author, s.name, `sm ${a.is_bot ? "src" : ""}`)}
+      ${authorHref ? `<a class="who-name" href="${authorHref}">${esc(s.name)}</a>` : `<span>${esc(s.name)}</span>`}
       ${!a.is_bot && a.author?.college ? `<span class="muted">· ${esc(a.author.college)}</span>` : ""}
     </div>
-    <h2 dir="auto"><a href="#/article/${a.id}">${esc(a.title)}</a></h2>
-    ${a.summary ? `<p dir="auto">${esc(a.summary)}</p>` : ""}
+    <h2 dir="auto"><a href="#/article/${a.id}">${markWords(esc(a.title), words)}</a></h2>
+    ${a.summary ? `<p dir="auto">${markWords(esc(a.summary), words)}</p>` : ""}
     <div class="foot">
       <span class="kindtag ${s.kind}">${s.label}</span>
       <span class="tag ${a.category}">${catLabel(a.category)}</span>
@@ -413,7 +556,9 @@ async function pageHome() {
     const s = n.toString();
     return "#/" + (s ? "?" + s : "");
   };
-  const tab = (label, o, active) => `<a class="tab ${active ? "active" : ""}" href="${link({ ...o, page: "" })}">${label}</a>`;
+  const tab = (label, o, active, tip = "") =>
+    `<a class="tab ${active ? "active" : ""}" href="${link({ ...o, page: "" })}"${tip ? ` title="${esc(tip)}"` : ""}>${label}</a>`;
+  const note = [f.cat && CAT_INFO[f.cat], f.kind && KIND_INFO[f.kind]].filter(Boolean);
   const gsInput = document.querySelector("#global-search input");
   if (gsInput) gsInput.value = f.q;
 
@@ -438,20 +583,21 @@ async function pageHome() {
     <div class="home">
       <div class="feed">
         <div class="tabs">
-          ${tab("All", { cat: "", spec: "" }, !f.cat)}
-          ${tab("Civil", { cat: "civil", spec: "" }, f.cat === "civil")}
-          ${tab("Mechanical", { cat: "mechanical", spec: "" }, f.cat === "mechanical")}
+          ${tab("All", { cat: "", spec: "" }, !f.cat, "Civil and mechanical together")}
+          ${tab("Civil", { cat: "civil", spec: "" }, f.cat === "civil", CAT_INFO.civil)}
+          ${tab("Mechanical", { cat: "mechanical", spec: "" }, f.cat === "mechanical", CAT_INFO.mechanical)}
           <span class="sep"></span>
-          ${tab("Research papers", { kind: f.kind === "research" ? "" : "research" }, f.kind === "research")}
-          ${tab("R&amp;D news", { kind: f.kind === "rnd" ? "" : "rnd" }, f.kind === "rnd")}
-          ${tab("Patents", { kind: f.kind === "patent" ? "" : "patent" }, f.kind === "patent")}
-          ${tab("Member articles", { kind: f.kind === "member" ? "" : "member" }, f.kind === "member")}
+          ${tab("Research papers", { kind: f.kind === "research" ? "" : "research" }, f.kind === "research", KIND_INFO.research)}
+          ${tab("R&amp;D news", { kind: f.kind === "rnd" ? "" : "rnd" }, f.kind === "rnd", KIND_INFO.rnd)}
+          ${tab("Patents", { kind: f.kind === "patent" ? "" : "patent" }, f.kind === "patent", KIND_INFO.patent)}
+          ${tab("Member articles", { kind: f.kind === "member" ? "" : "member" }, f.kind === "member", KIND_INFO.member)}
         </div>
+        ${note.length ? `<p class="tab-note">${note.map(esc).join(" ")}</p>` : ""}
         ${f.cat ? `<div class="filters"><select id="spec" aria-label="Specialization">
             <option value="">All ${catLabel(f.cat).toLowerCase()} specializations</option>
             ${SPECIALIZATIONS[f.cat].map((s) => `<option ${s === f.spec ? "selected" : ""}>${esc(s)}</option>`).join("")}
           </select></div>` : ""}
-        ${f.q ? `<p class="searching">Results for <b>${esc(f.q)}</b> · <a href="${link({ q: "", page: "" })}">clear search</a></p>` : ""}
+        ${f.q ? `<p class="searching" id="searching">Searching for <b>${esc(f.q)}</b>… · <a href="${link({ q: "", page: "" })}">clear search</a></p>` : ""}
         <div id="list" class="list"><p class="muted">Loading…</p></div>
         <div id="pager" class="pager"></div>
       </div>
@@ -487,28 +633,40 @@ async function pageHome() {
   // Admins always see live data (so deletes and approvals show at once)
   const feed = !f.cat && !f.kind && !f.q && !isAdmin() ? await loadFeed() : null;
   const fromFeed = feed && ((page + 1) * PAGE_SIZE <= feed.items.length || feed.items.length === feed.total);
-  let query = sb
-    .from("articles")
-    .select("id,title,summary,body,category,specialization,is_bot,source_url,media,published_at,author:profiles(full_name,college)", { count: "exact" })
-    .eq("status", "approved")
-    .order("published_at", { ascending: false })
-    .range(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE - 1);
-  if (f.cat) query = query.eq("category", f.cat);
-  if (f.spec) query = query.eq("specialization", f.spec);
-  if (f.kind === "member") query = query.eq("is_bot", false);
-  if (f.kind === "research") query = query.eq("is_bot", true).ilike("source_url", "%mdpi.com%");
-  if (f.kind === "patent") query = query.eq("is_bot", true).or("title.ilike.%patent%,source_url.ilike.%ipwatchdog%");
-  if (f.kind === "rnd") query = query.eq("is_bot", true).not("source_url", "ilike", "%mdpi.com%").not("title", "ilike", "%patent%");
   const q = cleanQ(f.q);
-  if (q) query = query.or(`title.ilike.%${q}%,summary.ilike.%${q}%,specialization.ilike.%${q}%`);
+  // mode "fts": full-text search (finds word forms in the whole text); "like": plain matching, also for parts of words
+  const build = (mode) => {
+    let query = sb
+      .from("articles")
+      .select("id,title,summary,body,category,specialization,is_bot,source_url,media,published_at,author_id,author:profiles(full_name,college,avatar_url)", { count: "exact" })
+      .eq("status", "approved")
+      .order("published_at", { ascending: false })
+      .range(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE - 1);
+    if (f.cat) query = query.eq("category", f.cat);
+    if (f.spec) query = query.eq("specialization", f.spec);
+    if (f.kind === "member") query = query.eq("is_bot", false);
+    if (f.kind === "research") query = query.eq("is_bot", true).ilike("source_url", "%mdpi.com%");
+    if (f.kind === "patent") query = query.eq("is_bot", true).or("title.ilike.%patent%,source_url.ilike.%ipwatchdog%");
+    if (f.kind === "rnd") query = query.eq("is_bot", true).not("source_url", "ilike", "%mdpi.com%").not("title", "ilike", "%patent%");
+    if (q && mode === "fts") query = query.textSearch("fts", q, { type: "websearch", config: "english" });
+    if (q && mode === "like") for (const w of searchWords(q).length ? searchWords(q) : [q])
+      query = query.or(`title.ilike.%${w}%,summary.ilike.%${w}%,specialization.ilike.%${w}%`);
+    return query;
+  };
 
-  const { data, count, error } = fromFeed
+  let res = fromFeed
     ? { data: feed.items.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE), count: feed.total }
-    : await query;
+    : await build(q ? "fts" : "");
+  // No full-text index yet (004 not run) or nothing found as whole words: try plain matching
+  if (q && !fromFeed && (res.error || !res.data?.length)) res = await build("like");
+  const { data, count, error } = res;
   if (error) throw error;
   const list = document.getElementById("list");
+  const words = searchWords(f.q);
+  if (f.q) document.getElementById("searching").innerHTML =
+    `<b>${count || 0}</b> result${count === 1 ? "" : "s"} for <b>${esc(f.q)}</b> · <a href="${link({ q: "", page: "" })}">clear search</a>`;
   list.innerHTML = data.length
-    ? data.map(articleCard).join("")
+    ? data.map((a) => articleCard(a, words)).join("")
     : `<div class="empty"><p>Nothing found.</p><p class="small">Try another specialization or tab${f.q ? ", or a different search" : ""}.</p></div>`;
   list.addEventListener("click", async (e) => {
     const id = e.target.dataset.delCard;
@@ -528,7 +686,7 @@ async function pageArticle(id) {
   view(`<p class="muted">Loading…</p>`);
   const { data: a, error } = await sb
     .from("articles")
-    .select("*, author:profiles(full_name,college,stream,specialization,year_of_passing,college_verified)")
+    .select("*, author:profiles(full_name,college,stream,specialization,year_of_passing,college_verified,avatar_url,headline)")
     .eq("id", id)
     .maybeSingle();
   if (error) throw error;
@@ -571,8 +729,11 @@ async function pageArticle(id) {
       ? `<p><b>Authors</b><br>${esc(authors)}</p><p class="muted small">Summary of an open-access paper, shared with credit to its authors.</p>`
       : `<p class="muted small">Summary of a story from <b>${esc(s.name)}</b>. The full story is on their site.</p>`)
     : a.author
-      ? `<p><b>${esc(a.author.full_name)}</b>${a.author.college_verified ? ` <span class="badge">✓ verified</span>` : ""}</p>
-         <p class="small">${esc(a.author.specialization || a.author.stream)}<br>${esc(a.author.college)}<br>Class of ${esc(a.author.year_of_passing)}</p>`
+      ? `<div class="about-author">${avatarHtml(a.author, a.author.full_name, "lg")}<div>
+           <p><a href="#/u/${a.author_id}"><b>${esc(a.author.full_name)}</b></a>${a.author.college_verified ? ` <span class="badge">✓ verified</span>` : ""}</p>
+           ${a.author.headline ? `<p class="small">${esc(a.author.headline)}</p>` : ""}</div></div>
+         <p class="small">${esc(a.author.specialization || a.author.stream)}<br>${esc(a.author.college)}<br>Class of ${esc(a.author.year_of_passing)}</p>
+         <p class="small"><a href="#/u/${a.author_id}">View profile and all articles →</a></p>`
       : `<p class="muted small">This member has left ${esc(CONFIG.SITE_NAME)}.</p>`;
   const shareUrl = encodeURIComponent(location.href), shareText = encodeURIComponent(a.title);
 
@@ -588,9 +749,9 @@ async function pageArticle(id) {
       <h1 id="t-title" dir="auto">${esc(a.title)}</h1>
       ${a.summary && !text.includes(a.summary.replace(/…$/, "")) ? `<p class="lead" id="t-summary" dir="auto">${esc(a.summary)}</p>` : ""}
       <div class="byline">
-        <span class="avatar ${a.is_bot ? "src" : ""}">${esc(initials(s.name))}</span>
+        ${avatarHtml(a.is_bot ? null : a.author, s.name, a.is_bot ? "src" : "")}
         <div>
-          <div class="name">${esc(s.name)}${!a.is_bot && a.author?.college_verified ? ` <span class="badge" title="College verified by the editors">✓ verified</span>` : ""}</div>
+          <div class="name">${!a.is_bot && a.author ? `<a href="#/u/${a.author_id}">${esc(s.name)}</a>` : esc(s.name)}${!a.is_bot && a.author?.college_verified ? ` <span class="badge" title="College verified by the editors">✓ verified</span>` : ""}</div>
           <div class="sub">${authors ? `By ${esc(authors)}<br>` : ""}${sub} · ${readMins(a)} min read · ${when}</div>
         </div>
       </div>
@@ -784,7 +945,7 @@ async function loadComments(articleId) {
 
   const list = data.length
     ? data.map((c) => `<div class="comment">
-        <div class="comment-head"><b>${esc(c.author?.full_name || "Former member")}</b>
+        <div class="comment-head">${c.author ? `<a href="#/u/${c.author_id}"><b>${esc(c.author.full_name)}</b></a>` : "<b>Former member</b>"}
           ${c.author?.college_verified ? `<span class="badge">✓ verified</span>` : ""}
           <span class="muted small">${fmtDate(c.created_at)}</span>
           ${isAdmin() || c.author_id === state.me?.id ? `<button class="linkish small danger-text" data-del-comment="${c.id}">Delete</button>` : ""}</div>
@@ -1354,6 +1515,7 @@ async function adminArticleList(box, { status, src = "", q = "", limit, bulk = f
   const bar = bulk ? `<div class="bulkbar">
       <form class="search-inline" id="admin-search"><input name="q" type="search" value="${esc(q)}" placeholder="Search title, summary or specialization…"></form>
       <label class="small"><input type="checkbox" id="sel-all"> Select all</label>
+      ${status !== "approved" ? `<button class="btn small" id="ok-selected" disabled>Approve selected</button>` : ""}
       <button class="btn danger small" id="del-selected" disabled>Delete selected</button>
       <span class="muted small">${count ?? data.length} article${count === 1 ? "" : "s"}${count > data.length ? ` (showing ${data.length})` : ""}</span>
     </div>` : "";
@@ -1392,7 +1554,21 @@ async function adminArticleList(box, { status, src = "", q = "", limit, bulk = f
   });
   const delBtn = document.getElementById("del-selected");
   const sels = () => [...box.querySelectorAll(".sel:checked")].map((c) => c.value);
-  const refresh = () => { const n = sels().length; delBtn.disabled = !n; delBtn.textContent = n ? `Delete selected (${n})` : "Delete selected"; };
+  const okBtn = document.getElementById("ok-selected");
+  const refresh = () => {
+    const n = sels().length;
+    delBtn.disabled = !n; delBtn.textContent = n ? `Delete selected (${n})` : "Delete selected";
+    if (okBtn) { okBtn.disabled = !n; okBtn.textContent = n ? `Approve selected (${n})` : "Approve selected"; }
+  };
+  okBtn?.addEventListener("click", async () => {
+    const ids = sels();
+    if (!ids.length || !confirm(`Publish ${ids.length} article${ids.length > 1 ? "s" : ""}?`)) return;
+    okBtn.disabled = true;
+    const { error: err } = await sb.from("articles").update({ status: "approved", review_note: null }).in("id", ids);
+    if (err) { toast(err.message, "error"); okBtn.disabled = false; return; }
+    toast(`Published ${ids.length} article${ids.length > 1 ? "s" : ""}`);
+    reload();
+  });
   box.addEventListener("change", (e) => {
     if (e.target.id === "sel-all") box.querySelectorAll(".sel").forEach((c) => (c.checked = e.target.checked));
     refresh();
@@ -1447,38 +1623,419 @@ async function adminCommentList(box, limit, reload) {
   });
 }
 
+// ------------------------------------------------------------------ member profiles
+const timeAgo = (d) => {
+  const sec = (Date.now() - new Date(d)) / 1000;
+  if (sec < 3600) return "within the last hour";
+  if (sec < 86400) return `${Math.floor(sec / 3600)} h ago`;
+  if (sec < 30 * 86400) return `${Math.floor(sec / 86400)} day${sec < 2 * 86400 ? "" : "s"} ago`;
+  return `on ${fmtDate(d)}`;
+};
+const storagePath = (url) => { const m = String(url || "").split("/storage/v1/object/public/media/")[1]; return m ? decodeURIComponent(m.split("?")[0]) : null; };
+const parseSkills = (v) => [...new Set(String(v || "").split(",").map((x) => x.trim().replace(/\s+/g, " ")).filter(Boolean))]
+  .slice(0, 15).map((x) => x.slice(0, 40));
+
+function profileCompleteness(p) {
+  const checks = [["a photo", p.avatar_url], ["a headline", p.headline], ["an About section", p.bio], ["your specialization", p.specialization],
+    ["your workplace", p.organization], ["your city", p.city], ["skills", (p.skills || []).length], ["your LinkedIn", p.linkedin_url]];
+  const missing = checks.filter(([, v]) => !v).map(([k]) => k);
+  return { pct: Math.round((100 * (checks.length - missing.length)) / checks.length), missing };
+}
+
+// Square profile photo, 400 × 400, centre-cropped
+async function squarePhoto(file, size = 400) {
+  if (!/^image\/(jpeg|png|webp)$/.test(file.type)) throw new Error("Please choose a JPG, PNG or WebP photo.");
+  if (file.size > 15 * 1024 * 1024) throw new Error("This photo is too large (over 15 MB).");
+  const bmp = await createImageBitmap(file);
+  const side = Math.min(bmp.width, bmp.height);
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, size, size);
+  ctx.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, size, size);
+  bmp.close?.();
+  const blob = await new Promise((res) => canvas.toBlob(res, "image/webp", 0.85));
+  if (!blob) throw new Error("Couldn't read this photo. Try another JPG or PNG.");
+  return blob; // Safari may give PNG instead of WebP; the upload uses blob.type
+}
+
+async function pageProfile(id) {
+  view(`<p class="muted">Loading…</p>`);
+  const [{ data: p, error }, { data: arts }] = await Promise.all([
+    sb.from("profiles").select("*").eq("id", id).maybeSingle(),
+    sb.from("articles")
+      .select("id,title,summary,body,category,specialization,is_bot,source_url,media,published_at,author_id,author:profiles(full_name,college,avatar_url)")
+      .eq("author_id", id).eq("status", "approved").order("published_at", { ascending: false }).limit(60),
+  ]);
+  if (error) throw error;
+  if (!p) return view(`<div class="empty"><p>This member doesn't exist or has left ${esc(CONFIG.SITE_NAME)}.</p></div>`);
+  const own = state.me?.id === p.id;
+  document.title = `${p.full_name} | ${CONFIG.SITE_NAME}`;
+  const list = arts || [];
+  const mins = list.reduce((n, a) => n + readMins(a), 0);
+  const stage = p.year_of_passing > new Date().getFullYear() ? `Student, graduating in ${p.year_of_passing}` : `Graduated in ${p.year_of_passing}`;
+  const li = p.linkedin_url && safeUrl(p.linkedin_url), web = p.website_url && safeUrl(p.website_url);
+  const comp = own ? profileCompleteness(p) : null;
+  const first = esc(p.full_name.split(" ")[0]);
+
+  view(`<div class="profile">
+    ${own && comp.pct < 100 ? `<div class="notice profile-nudge">
+        <div><b>Your profile is ${comp.pct}% complete.</b> Add ${comp.missing.slice(0, 3).join(", ")}${comp.missing.length > 3 ? " and more" : ""} so readers and editors know who you are.
+          <span class="meter"><span style="width:${comp.pct}%"></span></span></div>
+        <a class="btn small" href="#/profile">Complete your profile</a></div>` : ""}
+    <section class="profile-head">
+      ${avatarHtml(p, p.full_name, "xl")}
+      <div class="profile-id">
+        <h1>${esc(p.full_name)}${p.college_verified ? ` <span class="badge" title="College confirmed by the editors">✓ verified</span>` : ""}${p.role === "admin" ? ` <span class="badge editor">editor</span>` : ""}</h1>
+        <p class="headline">${esc(p.headline || p.specialization || p.stream)}</p>
+        <ul class="profile-meta">
+          <li><span aria-hidden="true">🎓</span> ${esc(p.college)}, ${esc(p.country)}</li>
+          ${p.organization ? `<li><span aria-hidden="true">🏢</span> ${esc(p.organization)}</li>` : ""}
+          ${p.city ? `<li><span aria-hidden="true">📍</span> ${esc(p.city)}</li>` : ""}
+          <li><span aria-hidden="true">🗓</span> Member since ${fmtDate(p.created_at)}</li>
+        </ul>
+        <div class="profile-links">
+          ${li ? `<a class="btn small ghost" href="${esc(li)}" target="_blank" rel="noopener nofollow">LinkedIn ↗</a>` : ""}
+          ${web ? `<a class="btn small ghost" href="${esc(web)}" target="_blank" rel="noopener nofollow">Website ↗</a>` : ""}
+          ${own ? `<a class="btn small" href="#/profile">Edit profile</a><a class="btn small ghost" href="#/mine">My articles &amp; drafts</a>` : ""}
+        </div>
+      </div>
+      <dl class="profile-stats">
+        <div><dt>Articles</dt><dd>${list.length}</dd></div>
+        <div><dt>Minutes of reading</dt><dd>${mins}</dd></div>
+        ${p.experience_years != null ? `<div><dt>Years of experience</dt><dd>${p.experience_years}</dd></div>` : ""}
+      </dl>
+    </section>
+    <div class="profile-grid">
+      <aside class="profile-side">
+        <section class="side-box"><h4>About</h4>${p.bio
+          ? `<div class="bio" dir="auto">${esc(p.bio).replace(/\n/g, "<br>")}</div>`
+          : `<p class="muted small">${own ? "Tell readers about yourself: what you work on, what you're learning and what you like to write about." : "No bio yet."}</p>`}</section>
+        <section class="side-box"><h4>Field &amp; education</h4><dl class="facts">
+          <dt>Stream</dt><dd>${esc(p.stream)}</dd>
+          ${p.specialization ? `<dt>Specialization</dt><dd><a href="${topicHref(streamCat(p.stream), p.specialization)}">${esc(p.specialization)}</a></dd>` : ""}
+          <dt>College</dt><dd>${esc(p.college)}</dd>
+          <dt>Status</dt><dd>${esc(stage)}</dd>
+        </dl></section>
+        ${(p.skills || []).length ? `<section class="side-box"><h4>Skills</h4><div class="skill-chips">${p.skills.map((k) => `<span class="skill">${esc(k)}</span>`).join("")}</div></section>` : ""}
+      </aside>
+      <div class="profile-main">
+        <h2 class="profile-h">${own ? "Your published articles" : `Articles by ${first}`}</h2>
+        <div class="list">${list.length
+          ? list.map((a) => articleCard(a)).join("")
+          : `<div class="empty small"><p>No published articles yet.</p>${own ? `<a class="btn" href="#/write">Write your first article</a>` : ""}</div>`}</div>
+      </div>
+    </div>
+  </div>`);
+}
+
+async function pageProfileEdit() {
+  if (!state.session) return needLogin();
+  await refreshMe();
+  const p = state.me;
+  if (!p) return view(`<div class="empty"><p>We couldn't load your profile. Please sign out and sign in again.</p></div>`);
+  const thisYear = new Date().getFullYear();
+  const years = [];
+  for (let y = thisYear + 6; y >= thisYear - 50; y--) years.push(y);
+  if (!years.includes(p.year_of_passing)) years.push(p.year_of_passing);
+
+  view(`<div class="profile-edit">
+    <div class="admin-head"><h1>Edit your profile</h1><a class="btn small ghost" href="#/u/${p.id}">View public profile</a></div>
+    <p class="muted">Everything here except your e-mail is public: it appears on your profile page and next to your articles.</p>
+    <form id="f" class="form pe-form" novalidate>
+      <fieldset class="step">
+        <legend><span class="num">1</span> Photo</legend>
+        <div class="pe-photo">
+          <span id="pe-avatar">${avatarHtml(p, p.full_name, "xl")}</span>
+          <div class="pe-photo-actions">
+            <label class="btn small ghost file-btn">Upload a photo<input type="file" id="photo" accept="image/jpeg,image/png,image/webp"></label>
+            <button type="button" class="linkish" id="photo-remove" ${p.avatar_url ? "" : "hidden"}>Remove photo</button>
+            <small class="muted">A clear photo of your face works best. JPG, PNG or WebP; we crop it to a square.</small>
+          </div>
+        </div>
+      </fieldset>
+      <fieldset class="step">
+        <legend><span class="num">2</span> About you</legend>
+        <label><span>Full name <span class="req">*</span></span><input name="full_name" required maxlength="80" autocomplete="name" value="${esc(p.full_name)}"></label>
+        <label><span>Headline</span><input name="headline" maxlength="120" value="${esc(p.headline || "")}" placeholder="e.g. Site engineer at L&amp;T · M.Tech Structural, NIT Trichy">
+          <small class="muted">One line that sums up what you do. Shown under your name.</small></label>
+        <label><span>About <span class="muted small" id="bio-count"></span></span>
+          <textarea name="bio" id="bio" rows="5" maxlength="1500" placeholder="What you work on, your interests, projects you're proud of, what you like to write about…">${esc(p.bio || "")}</textarea></label>
+        <div class="two">
+          <label><span>Company or organisation</span><input name="organization" maxlength="120" value="${esc(p.organization || "")}" placeholder="Where you work or study now"></label>
+          <label><span>City</span><input name="city" maxlength="80" autocomplete="address-level2" value="${esc(p.city || "")}" placeholder="e.g. Chennai"></label>
+        </div>
+        <div class="two">
+          <label><span>Years of experience</span><input name="experience_years" type="number" inputmode="numeric" min="0" max="60" value="${p.experience_years ?? ""}" placeholder="0 if you're a student"></label>
+          <label><span>Skills</span><input name="skills" id="skills" maxlength="700" value="${esc((p.skills || []).join(", "))}" placeholder="e.g. ETABS, AutoCAD, RCC design">
+            <small class="muted">Separate with commas, up to 15.</small></label>
+        </div>
+        <div class="skill-chips" id="skill-preview"></div>
+      </fieldset>
+      <fieldset class="step">
+        <legend><span class="num">3</span> Links</legend>
+        <div class="two">
+          <label><span>LinkedIn profile</span><input name="linkedin_url" type="url" maxlength="220" value="${esc(p.linkedin_url || "")}" placeholder="https://www.linkedin.com/in/your-name"></label>
+          <label><span>Website or portfolio</span><input name="website_url" type="url" maxlength="300" value="${esc(p.website_url || "")}" placeholder="https://…"></label>
+        </div>
+      </fieldset>
+      <fieldset class="step">
+        <legend><span class="num">4</span> Education &amp; field</legend>
+        ${p.college_verified ? `<p class="notice small">✓ Your college is verified. If you change your college or country, the ✓ badge is removed until the editors check it again.</p>` : ""}
+        <div class="two">
+          <label><span>Country <span class="req">*</span></span><select name="country" id="country" required><option>${esc(p.country)}</option></select></label>
+          <label><span>Year of passing <span class="req">*</span></span><select name="year_of_passing" required>${years.map((y) => `<option ${y === p.year_of_passing ? "selected" : ""}>${y}</option>`).join("")}</select></label>
+        </div>
+        <label><span>College / University <span class="req">*</span></span>
+          <input name="college" id="college" list="colleges" required maxlength="200" autocomplete="off" value="${esc(p.college)}"><datalist id="colleges"></datalist></label>
+        <div class="two">
+          <label><span>Stream <span class="req">*</span></span><select name="stream" id="stream">${STREAMS.map((x) => `<option ${x === p.stream ? "selected" : ""}>${x}</option>`).join("")}</select></label>
+          <label><span>Specialization</span><select name="specialization" id="specialization">${specOptions(streamCat(p.stream), p.specialization)}</select></label>
+        </div>
+      </fieldset>
+      <fieldset class="step">
+        <legend><span class="num">5</span> Account</legend>
+        <p class="small">E-mail: <b>${esc(state.session.user.email)}</b> <span class="muted">(private, never shown on the site)</span></p>
+        <p class="small"><a href="#/reset">Change your password</a></p>
+      </fieldset>
+      <div class="pe-actions"><button class="btn big" type="submit">Save profile</button><a class="btn big ghost" href="#/u/${p.id}">Cancel</a></div>
+    </form>
+  </div>`);
+
+  const form = document.getElementById("f");
+  // Country and college lists (same source as sign-up)
+  loadUniversities().then((unis) => {
+    const sel = document.getElementById("country");
+    if (!sel) return;
+    sel.innerHTML = Object.keys(unis).sort().map((c) => `<option ${c === p.country ? "selected" : ""}>${esc(c)}</option>`).join("")
+      + (unis[p.country] ? "" : `<option selected>${esc(p.country)}</option>`);
+    const fill = () => { document.getElementById("colleges").innerHTML = (unis[sel.value] || []).map((u) => `<option value="${esc(u.name)}">`).join(""); };
+    sel.addEventListener("change", fill);
+    fill();
+  }).catch(() => { /* keep the current country as the only option */ });
+  document.getElementById("stream").addEventListener("change", (e) => {
+    document.getElementById("specialization").innerHTML = specOptions(streamCat(e.target.value), "");
+  });
+  const bio = document.getElementById("bio");
+  const bioCount = () => (document.getElementById("bio-count").textContent = `${bio.value.length} / 1500`);
+  bio.addEventListener("input", bioCount);
+  bioCount();
+  const skills = document.getElementById("skills");
+  const skillPreview = () => (document.getElementById("skill-preview").innerHTML = parseSkills(skills.value).map((k) => `<span class="skill">${esc(k)}</span>`).join(""));
+  skills.addEventListener("input", skillPreview);
+  skillPreview();
+
+  // Photo: cropped in the browser, uploaded only when the form is saved
+  let newPhoto = null, removePhoto = false;
+  const photoIn = document.getElementById("photo"), removeBtn = document.getElementById("photo-remove"), slot = document.getElementById("pe-avatar");
+  photoIn.addEventListener("change", async () => {
+    const file = photoIn.files[0];
+    if (!file) return;
+    try {
+      newPhoto = await squarePhoto(file);
+      removePhoto = false;
+      slot.innerHTML = `<img class="avatar xl" src="${URL.createObjectURL(newPhoto)}" alt="">`;
+      removeBtn.hidden = false;
+    } catch (e) { toast(e.message, "error"); }
+    photoIn.value = "";
+  });
+  removeBtn.addEventListener("click", () => {
+    newPhoto = null; removePhoto = true; removeBtn.hidden = true;
+    slot.innerHTML = avatarHtml(null, p.full_name, "xl");
+  });
+
+  onSubmit(form, async (d) => {
+    const full_name = d.full_name.trim().replace(/\s+/g, " ");
+    if (!/^[\p{L}][\p{L} .'-]{1,79}$/u.test(full_name)) throw new Error("Please enter your real name (letters only).");
+    const li = d.linkedin_url.trim(), web = d.website_url.trim();
+    if (li && !/^https:\/\/([a-z]{2,3}\.)?(www\.)?linkedin\.com\/[^\s<>"]{1,200}$/i.test(li)) throw new Error("The LinkedIn link should look like https://www.linkedin.com/in/your-name");
+    if (web && !/^https:\/\/[^\s<>"]{3,300}$/i.test(web)) throw new Error("The website link must start with https://");
+    const exp = d.experience_years === "" ? null : parseInt(d.experience_years, 10);
+    if (exp !== null && !(exp >= 0 && exp <= 60)) throw new Error("Years of experience must be between 0 and 60.");
+    if ((d.college || "").trim().length < 3) throw new Error("Please enter your college.");
+    if (!STREAMS.includes(d.stream)) throw new Error("Please choose your stream.");
+
+    let avatar_url = removePhoto ? null : p.avatar_url || null;
+    if (newPhoto) {
+      const ext = newPhoto.type === "image/png" ? "png" : "webp";
+      const path = `${p.id}/avatar-${Date.now()}.${ext}`;
+      const { error: upErr } = await sb.storage.from("media").upload(path, newPhoto, { contentType: newPhoto.type, upsert: false });
+      if (upErr) throw upErr;
+      avatar_url = sb.storage.from("media").getPublicUrl(path).data.publicUrl;
+    }
+    const row = {
+      full_name,
+      headline: d.headline.trim() || null,
+      bio: d.bio.trim() || null,
+      organization: d.organization.trim() || null,
+      city: d.city.trim() || null,
+      experience_years: exp,
+      skills: parseSkills(d.skills),
+      linkedin_url: li || null,
+      website_url: web || null,
+      avatar_url,
+      country: d.country.trim(),
+      college: d.college.trim(),
+      year_of_passing: parseInt(d.year_of_passing, 10),
+      stream: d.stream,
+      specialization: SPECIALIZATIONS[streamCat(d.stream)].includes(d.specialization) ? d.specialization : null,
+    };
+    const { error } = await sb.from("profiles").update(row).eq("id", p.id);
+    if (error) {
+      if (/column|schema cache/i.test(error.message)) throw new Error("Profiles can't be saved yet: the site's database update (004) hasn't been run. Please tell the admin.");
+      if (/check constraint/i.test(error.message)) throw new Error("Some details weren't accepted. Please check the links and the length of each field.");
+      throw error;
+    }
+    // Tidy up the old photo file once the new one is saved
+    const old = p.avatar_url !== avatar_url && storagePath(p.avatar_url);
+    if (old && old.startsWith(p.id + "/")) sb.storage.from("media").remove([old]);
+    const lostBadge = p.college_verified && (row.college !== p.college || row.country !== p.country);
+    await refreshMe();
+    toast(lostBadge ? "Profile saved. Your ✓ badge comes back once the editors check your new college." : "Profile saved");
+    location.hash = `#/u/${p.id}`;
+  });
+}
+
+// ------------------------------------------------------------------ admin: users
 async function pageAdminUsers() {
   if (!adminGate()) return;
-  view(`<div class="admin-head"><h1>Users</h1></div><div id="admin-body"><p class="muted">Loading…</p></div>`);
+  view(`<div class="admin-head"><h1>Users</h1></div>
+    <details class="explain">
+      <summary>What do <b>Mark verified</b> and <b>Remove ✓ verified</b> do?</summary>
+      <p><b>Mark verified</b> gives the member a green <span class="badge">✓ verified</span> badge next to their name on their articles, comments and profile.
+        It tells readers that you, the editor, have confirmed the person really studies or studied at the college they listed.
+        It does <b>not</b> give them extra rights: their articles still wait for your approval.</p>
+      <p><b>Remove ✓ verified</b> takes the badge away. The badge is also removed automatically when a member changes their college or country,
+        so a badge can't be carried to a different college.</p>
+      <p>Good signs before you verify someone: <span class="chk ok">✓ E-mail confirmed</span> <span class="chk ok">✓ College in list</span> and, strongest of all,
+        <span class="chk ok">✓ E-mail matches college</span> (they signed up with their college e-mail). Without those, you can ask for proof such as a student ID or a LinkedIn profile.</p>
+    </details>
+    <div id="stats" class="stats"><p class="muted">Loading…</p></div>
+    <div class="bulkbar user-tools">
+      <form class="search-inline" id="u-search" role="search"><input name="q" type="search" placeholder="Search name, e-mail, college, city…" aria-label="Search users"></form>
+      <select id="u-filter" aria-label="Show">
+        <option value="">All users</option>
+        <option value="ready">Ready to verify</option>
+        <option value="verified">Verified</option>
+        <option value="unverified">Not verified</option>
+        <option value="unconfirmed">E-mail not confirmed</option>
+        <option value="writers">Have published articles</option>
+        <option value="waiting">Have articles waiting</option>
+        <option value="admins">Editors</option>
+      </select>
+      <select id="u-sort" aria-label="Sort">
+        <option value="new">Newest first</option><option value="old">Oldest first</option><option value="name">Name A–Z</option>
+        <option value="articles">Most articles</option><option value="active">Recently active</option>
+      </select>
+      <span class="muted small" id="u-count"></span>
+    </div>
+    <div id="admin-body" class="user-list"><p class="muted">Loading…</p></div>`);
+
   const [{ data, error }, unis] = await Promise.all([sb.rpc("admin_list_users"), loadUniversities().catch(() => null)]);
   if (error) throw error;
+  const users = data.map((u) => {
+    const uni = findUni(unis, u.country, u.college);
+    return { ...u, inList: !!uni, emailMatch: emailMatchesUni(u.email, uni),
+      published: Number(u.published || 0), pending: Number(u.pending || 0), rejected: Number(u.rejected || 0), comments: Number(u.comments || 0) };
+  });
+  const isReady = (u) => u.email_confirmed && !u.college_verified && (u.inList || u.emailMatch);
+  const FILTERS = {
+    ready: isReady, verified: (u) => u.college_verified, unverified: (u) => !u.college_verified, unconfirmed: (u) => !u.email_confirmed,
+    writers: (u) => u.published > 0, waiting: (u) => u.pending > 0, admins: (u) => u.role === "admin",
+    week: (u) => new Date(u.created_at) > Date.now() - 7 * 864e5,
+  };
+  const SORTS = {
+    new: (a, b) => new Date(b.created_at) - new Date(a.created_at),
+    old: (a, b) => new Date(a.created_at) - new Date(b.created_at),
+    name: (a, b) => a.full_name.localeCompare(b.full_name),
+    articles: (a, b) => b.published + b.pending - (a.published + a.pending),
+    active: (a, b) => new Date(b.last_sign_in_at || 0) - new Date(a.last_sign_in_at || 0),
+  };
+  const ui = { q: "", filter: "", sort: "new" };
+
+  const statsBox = document.getElementById("stats");
+  const renderStats = () => {
+    const tile = (filter, label, hot) => {
+      const n = filter ? users.filter(FILTERS[filter]).length : users.length;
+      return `<button type="button" class="stat ${hot && n ? "hot" : ""} ${ui.filter === filter ? "on" : ""}" data-filter="${filter}"><b>${n}</b><span>${label}</span></button>`;
+    };
+    statsBox.innerHTML = tile("", "All users") + tile("ready", "Ready to verify", true) + tile("verified", "Verified") +
+      tile("unconfirmed", "E-mail not confirmed") + tile("writers", "Have published") + tile("week", "Joined this week");
+  };
+
+  const chk = (ok, yes, no) => `<span class="chk ${ok ? "ok" : ""}">${ok ? "✓" : "–"} ${ok ? yes : no}</span>`;
+  const card = (u) => `<article class="ucard ${u.college_verified ? "is-verified" : ""}">
+      <div class="ucard-top">
+        ${avatarHtml(u, u.full_name, "lg")}
+        <div class="ucard-id">
+          <div><a class="ucard-name" href="#/u/${u.id}">${esc(u.full_name)}</a>
+            ${u.role === "admin" ? `<span class="badge editor">editor</span>` : ""}
+            ${u.college_verified ? `<span class="badge">✓ verified</span>` : ""}</div>
+          <div class="muted small">${esc(u.headline || u.specialization || u.stream)}${u.organization ? ` · ${esc(u.organization)}` : ""}${u.city ? ` · ${esc(u.city)}` : ""}</div>
+          <div class="small"><a href="mailto:${esc(u.email)}">${esc(u.email)}</a></div>
+        </div>
+        <div class="ucard-actions">
+          <button class="btn small ${u.college_verified ? "ghost" : ""}" data-verify="${u.id}"
+            title="${u.college_verified ? "Take the ✓ verified badge away" : "Give this member the ✓ verified badge"}">${u.college_verified ? "Remove ✓ verified" : "Mark verified"}</button>
+          <a class="btn small ghost" href="#/u/${u.id}">View profile</a>
+        </div>
+      </div>
+      <dl class="ucard-facts">
+        <div><dt>College</dt><dd>${esc(u.college)}<span class="muted">${esc(u.country)}</span></dd></div>
+        <div><dt>Field</dt><dd>${esc(u.stream.replace(" Engineering", ""))}${u.specialization ? ` · ${esc(u.specialization)}` : ""}<span class="muted">Class of ${u.year_of_passing}</span></dd></div>
+        <div><dt>Activity</dt><dd>${u.published} published${u.pending ? ` · <a href="#/admin/review">${u.pending} waiting</a>` : ""}${u.rejected ? ` · ${u.rejected} rejected` : ""}
+          <span class="muted">${u.comments} comment${u.comments === 1 ? "" : "s"}</span></dd></div>
+        <div><dt>Joined</dt><dd>${fmtDate(u.created_at)}<span class="muted">${u.last_sign_in_at ? `Last signed in ${timeAgo(u.last_sign_in_at)}` : "Never signed in"}</span></dd></div>
+      </dl>
+      <div class="ucard-checks">
+        ${chk(u.email_confirmed, "E-mail confirmed", "E-mail not confirmed")}
+        ${chk(u.inList, "College in list", "College not in list")}
+        ${chk(u.emailMatch, "E-mail matches college", "Personal e-mail")}
+        ${u.linkedin_url && safeUrl(u.linkedin_url) ? `<a class="chk ok" href="${esc(safeUrl(u.linkedin_url))}" target="_blank" rel="noopener">LinkedIn ↗</a>` : ""}
+      </div>
+    </article>`;
+
   const box = document.getElementById("admin-body");
-  box.innerHTML = `<p class="muted">${data.length} registered users. "Email matches college" means the user's e-mail domain belongs to the college they chose — a strong sign they are genuine.</p>
-  <div class="table">${data
-    .map((u) => {
-      const uni = findUni(unis, u.country, u.college);
-      const checks = [
-        u.email_confirmed ? `<span class="ok">email confirmed</span>` : `<span class="muted">email not confirmed</span>`,
-        uni ? `<span class="ok">college in list</span>` : `<span class="muted">college not in list</span>`,
-        emailMatchesUni(u.email, uni) ? `<span class="ok">email matches college</span>` : "",
-      ].filter(Boolean).join(" · ");
-      return `<div class="tr">
-        <div class="grow"><b>${esc(u.full_name)}</b>${u.role === "admin" ? ` <span class="badge">admin</span>` : ""}
-          <div class="small">${esc(u.email)} · ${esc(u.stream)} · ${u.year_of_passing}</div>
-          <div class="small">${esc(u.college)}, ${esc(u.country)}</div>
-          <div class="small">${checks}</div></div>
-        <button class="btn ${u.college_verified ? "ghost" : ""} small" data-verify="${u.id}" data-v="${u.college_verified}">
-          ${u.college_verified ? "Remove ✓ verified" : "Mark verified"}</button>
-      </div>`;
-    })
-    .join("")}</div>`;
+  const render = () => {
+    const q = ui.q.toLowerCase();
+    const shown = users
+      .filter((u) => !ui.filter || FILTERS[ui.filter](u))
+      .filter((u) => !q || [u.full_name, u.email, u.college, u.country, u.city, u.organization, u.specialization].some((x) => (x || "").toLowerCase().includes(q)))
+      .sort(SORTS[ui.sort]);
+    document.getElementById("u-count").textContent = `${shown.length} of ${users.length} user${users.length === 1 ? "" : "s"}`;
+    box.innerHTML = shown.length ? shown.map(card).join("") : `<div class="empty small"><p>No users match.</p></div>`;
+    renderStats();
+  };
+  render();
+
+  const filterSel = document.getElementById("u-filter");
+  filterSel.addEventListener("change", () => { ui.filter = filterSel.value; render(); });
+  document.getElementById("u-sort").addEventListener("change", (e) => { ui.sort = e.target.value; render(); });
+  const searchIn = document.querySelector("#u-search input");
+  searchIn.addEventListener("input", () => { ui.q = searchIn.value.trim(); render(); });
+  document.getElementById("u-search").addEventListener("submit", (e) => e.preventDefault());
+  statsBox.addEventListener("click", (e) => {
+    const t = e.target.closest("[data-filter]");
+    if (!t) return;
+    ui.filter = t.dataset.filter;
+    filterSel.value = FILTERS[ui.filter] && ui.filter !== "week" ? ui.filter : "";
+    render();
+  });
   box.addEventListener("click", async (e) => {
-    const id = e.target.dataset.verify;
-    if (!id) return;
-    const { error: err } = await sb.from("profiles").update({ college_verified: e.target.dataset.v !== "true" }).eq("id", id);
-    if (err) return toast(err.message, "error");
-    toast("Updated");
-    pageAdminUsers();
+    const btn = e.target.closest("[data-verify]");
+    if (!btn) return;
+    const u = users.find((x) => x.id === btn.dataset.verify);
+    const next = !u.college_verified;
+    if (!confirm(next
+      ? `Give ${u.full_name} the ✓ verified badge?\n\nReaders will see that the editors confirmed they study or studied at ${u.college}.`
+      : `Remove the ✓ verified badge from ${u.full_name}?`)) return;
+    btn.disabled = true;
+    const { error: err } = await sb.from("profiles").update({ college_verified: next }).eq("id", u.id);
+    if (err) { btn.disabled = false; return toast(err.message, "error"); }
+    u.college_verified = next;
+    toast(next ? `${u.full_name} is now verified` : `Badge removed from ${u.full_name}`);
+    render();
   });
 }
 
@@ -1596,6 +2153,8 @@ const routes = [
   [/^\/write$/, () => pageWrite()],
   [/^\/edit\/(\d+)$/, (id) => pageWrite(id)],
   [/^\/mine$/, pageMine],
+  [/^\/profile$/, pageProfileEdit],
+  [/^\/u\/([0-9a-f-]{36})$/, pageProfile],
   [/^\/admin$/, pageAdminDashboard],
   [/^\/admin\/review$/, pageAdminReview],
   [/^\/admin\/articles$/, pageAdminArticles],

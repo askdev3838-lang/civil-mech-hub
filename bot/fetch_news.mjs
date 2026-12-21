@@ -7,22 +7,37 @@
  *  - Research papers: MDPI open-access journals (CC BY 4.0), so the full abstract is shown, with credit.
  *  - R&D news: ScienceDaily, Tech Xplore, MIT News, ETH Zurich, NIST (summary paragraph + link).
  *  - Patents & inventions: IPWatchdog and worldwide Google News searches (headline + link).
- * Full articles from other sites are never copied.
+ * Full text is copied only where the licence allows it (see bot/fulltext.mjs): MDPI papers (CC BY 4.0)
+ * and NIST news (U.S. government work, public domain). Everything else stays a summary with a link.
+ *
+ * Quality check: keyword rules pick candidates, then a free AI model (GitHub Models, bot/ai_check.mjs)
+ * rejects anything that isn't really civil or mechanical engineering and fixes the specialization.
+ * If the AI check is unavailable, items go to the review queue instead of going live.
  *
  * Runs daily on GitHub Actions (.github/workflows/daily-news.yml). Node 20+, no packages needed.
  *
  * Environment:
  *   SUPABASE_URL, SUPABASE_SERVICE_KEY   (GitHub Secrets)
+ *   GITHUB_TOKEN       set by Actions; used for the free AI check (AI_CHECK=off to skip it)
  *   BOT_AUTO_PUBLISH   "true" (default) or "false" to send items to the review queue
  *   BOT_MAX_AGE_DAYS   how far back to look (default 3)
  *   BOT_MAX_PER_TOPIC  items per specialization per run (default 2)
- *   DRY_RUN=1          print what would be posted, post nothing
- *   BACKFILL=1         instead of collecting news, add photos to published bot items that have none
+ *   DRY_RUN=1          print what would be posted or changed, change nothing
+ *   BOT_TASK           collect (default) | backfill_images | backfill_fulltext | recheck
+ *                        backfill_images:   add photos to published collected items that have none
+ *                        backfill_fulltext: add the full text to published MDPI and NIST items
+ *                        recheck:           run the AI check over published collected items and
+ *                                           unpublish the off-topic ones (they stay in Admin → Articles → Rejected)
  *
  * Photos: research papers get up to 3 figures from the paper itself (MDPI, CC BY 4.0, credited);
  * news items get the cover photo the source publishes for link previews (credited to the source).
  * Images are linked from the source, not copied.
  */
+
+import { mdpiFullText, nistFullText } from "./fulltext.mjs";
+import { aiReview } from "./ai_check.mjs";
+
+const TASK = process.env.BOT_TASK || (process.env.BACKFILL ? "backfill_images" : "collect");
 
 const MAX_AGE_DAYS = Number(process.env.BOT_MAX_AGE_DAYS || 3);
 const MAX_PER_SPEC = Number(process.env.BOT_MAX_PER_TOPIC || 2);
@@ -105,7 +120,8 @@ const SPECS = {
 // Something clearly engineering, used for items that fit a field but no single specialization
 const ENGINEERING = /engineer|construct|infrastructure|structur|mechanic|machin|manufactur|material/;
 // Not wanted even if a keyword matches
-const BLOCK = /\b(stock|shares|market size|market analysis|forecast to 20\d\d|cagr|obituary|appoints|celebrity|election|ptab|ipr|copyright|trademark|federal circuit|supreme court|itc|lawsuit|settlement|litigation|galaxy|iphone|smartphone|chatgpt|openai|quantum|semiconductor)\b/i;
+const BLOCK = /\b(stock|shares|market size|market analysis|forecast to 20\d\d|cagr|obituary|appoints|celebrity|election|ptab|ipr|copyright|trademark|federal circuit|supreme court|itc|lawsuit|settlement|litigation|galaxy|iphone|smartphone|chatgpt|openai|quantum|semiconductors?|transistors?|integrated circuits?|microgrids?|power electronics|[56]g network|photonic\w*|microchips?|chipmakers?|electrical engineering|electronic engineering|pharma\w*|drugs?|biotech\w*|genes?|genetic|genome|crispr|cas9|cancer|vaccines?|tumou?rs?|dna|rna)\b/i;
+// Clear-cut cases only: borderline items (sensors, hospital ventilation, AI in construction) are left to the AI check
 
 function classify(title, text, defaultCat) {
   const t = `${title} ${text}`.toLowerCase(), tt = title.toLowerCase();
@@ -171,24 +187,30 @@ async function get(url) {
   return r.text();
 }
 
-// ---------------------------------------------------------------- photos
+// ---------------------------------------------------------------- source pages: photos and full text
 const httpsUrl = (u) => { try { const x = new URL(u); return x.protocol === "https:" ? x.href : null; } catch { return null; } };
 const attr = (s) => decode(s || "").replace(/\s+/g, " ").trim();
+const isMdpi = (link) => /mdpi\.com/.test(link);
+const isNist = (link) => /nist\.gov\/news-events/.test(link);
+
+/** The source page's HTML, or null (Google News and IPWatchdog block bots, so they are skipped). */
+async function fetchPage(link) {
+  if (/news\.google\.com|ipwatchdog\.com/.test(link)) return null;
+  try {
+    const r = await fetch(link, { headers: UA, signal: AbortSignal.timeout(20000) });
+    if (!r.ok) return null;
+    return (await r.text()).slice(0, 3_000_000);
+  } catch { return null; }
+}
 
 /** Up to 3 photos for an item: [{type:"image", url, name}], name is the caption with credit. */
-async function findImages(link, { kind, sourceName, journal, feedImage }) {
+function findImages(html, link, { kind, sourceName, journal, feedImage }) {
   const out = [];
   const add = (url, name) => { url = httpsUrl(url); if (url && !out.some((m) => m.url === url)) out.push({ type: "image", url, name: name.slice(0, 300) }); };
   if (feedImage) add(feedImage, `Image: ${sourceName}`);
-  if (out.length || /news\.google\.com|ipwatchdog\.com/.test(link)) return out; // these block bots
-  let html;
-  try {
-    const r = await fetch(link, { headers: UA, signal: AbortSignal.timeout(20000) });
-    if (!r.ok) return out;
-    html = (await r.text()).slice(0, 3_000_000);
-  } catch { return out; }
+  if (out.length || !html) return out;
 
-  if (kind === "research" && /mdpi\.com/.test(link)) {
+  if (kind === "research" && isMdpi(link)) {
     // Figures of open-access papers (CC BY 4.0): <img data-large="…-g001.png" … alt="caption">
     for (const m of html.matchAll(/<img[^>]*?data-large="(https:\/\/mdpi-res\.com\/[^"]+?-g\d{3}\.(?:png|jpe?g))"[^>]*?alt="([^"]*)"/gi)) {
       if (out.length >= 3) break;
@@ -204,6 +226,22 @@ async function findImages(link, { kind, sourceName, journal, feedImage }) {
   return out;
 }
 
+/** Full text where the licence allows it: { markdown, words, partial } or null. */
+function fullTextOf(html, link) {
+  if (!html) return null;
+  try {
+    if (isMdpi(link)) return mdpiFullText(html);
+    if (isNist(link)) return nistFullText(html);
+  } catch (e) { console.log(`  ! full text failed for ${link}: ${e.message}`); }
+  return null;
+}
+
+const mdpiNote = (journal, ft) =>
+  `*Published in ${journal || "an MDPI journal"} (MDPI), open access under the [CC BY 4.0 licence](https://creativecommons.org/licenses/by/4.0/). ` +
+  (ft ? `Text adapted for this site: equations, tables and in-text figures are left out${ft.partial ? ", and this page shows the Introduction and Conclusions only" : ""}. ` : "") +
+  `Read the full paper at the link below.*`;
+const nistNote = "*Source: NIST. This story is a U.S. government work (public domain in the United States). Read the original at the link below.*";
+
 // ---------------------------------------------------------------- build rows
 function toRow(src, it, cls) {
   let title = it.title;
@@ -213,11 +251,12 @@ function toRow(src, it, cls) {
   if (text.startsWith(title) || text.length < 40) text = "";
   const sourceName = src.name || it.source || "News";
   const summary = text ? (text.length > 280 ? text.slice(0, 277).replace(/\s+\S*$/, "") + "…" : text) : null;
+  const journal = it.journal || (src.name || "").replace(/^MDPI /, "");
 
   let body;
   if (src.kind === "research") {
     const authors = it.authors.length ? `**Authors:** ${it.authors.slice(0, 8).join(", ")}${it.authors.length > 8 ? " et al." : ""}\n\n` : "";
-    body = `${authors}**Abstract**\n\n${text}\n\n*Published in ${it.journal || src.name.replace(/^MDPI /, "")} (MDPI), open access under the [CC BY 4.0 licence](https://creativecommons.org/licenses/by/4.0/). Read the full paper at the link below.*`;
+    body = `${authors}**Abstract**\n\n${text}\n\n${mdpiNote(journal, null)}`;
   } else {
     body = `${text}\n\n*Source: ${sourceName}. Read the full story at the link below.*`;
   }
@@ -228,7 +267,7 @@ function toRow(src, it, cls) {
     summary,
     body: body.trim(),
     media: [],
-    _img: { kind: src.kind, sourceName, journal: it.journal || (src.name || "").replace(/^MDPI /, ""), feedImage: it.image },
+    _meta: { kind: src.kind, sourceName, journal, feedImage: it.image, text },
     source_url: it.link,
     is_bot: true,
     author_id: null,
@@ -236,53 +275,126 @@ function toRow(src, it, cls) {
   };
 }
 
-async function postRows(rows) {
-  const base = (process.env.SUPABASE_URL || "").replace(/\/$/, "");
-  const key = process.env.SUPABASE_SERVICE_KEY || "";
-  if (!base || !key) throw new Error("Missing SUPABASE_URL or SUPABASE_SERVICE_KEY");
-  const headers = { apikey: key, "Content-Type": "application/json", Prefer: "resolution=ignore-duplicates,return=representation" };
-  if (!key.startsWith("sb_")) headers.Authorization = `Bearer ${key}`;
-  const r = await fetch(`${base}/rest/v1/articles?on_conflict=source_url`, { method: "POST", headers, body: JSON.stringify(rows) });
-  const t = await r.text();
-  if (!r.ok) throw new Error(`Supabase error ${r.status}: ${t}`);
-  return JSON.parse(t || "[]").length;
+/** Body with the full text added (research: after the abstract; NIST: replaces the summary). */
+function withFullText(body, link, ft, journal) {
+  if (!ft) return body;
+  if (isMdpi(link)) {
+    const head = body.replace(/\n*\*Published in [\s\S]*$/, "").trim();
+    return `${head}\n\n## ${ft.partial ? "From the paper" : "Full text"}\n\n${ft.markdown}\n\n${mdpiNote(journal, ft)}`;
+  }
+  if (isNist(link)) return `${ft.markdown}\n\n${nistNote}`;
+  return body;
 }
 
-// ---------------------------------------------------------------- backfill: photos for items already on the site
-if (process.env.BACKFILL) {
+// ---------------------------------------------------------------- Supabase REST
+function db() {
   const base = (process.env.SUPABASE_URL || "").replace(/\/$/, "");
   const key = process.env.SUPABASE_SERVICE_KEY || "";
   if (!base || !key) { console.error("Missing SUPABASE_URL or SUPABASE_SERVICE_KEY"); process.exit(1); }
   const headers = { apikey: key, "Content-Type": "application/json" };
   if (!key.startsWith("sb_")) headers.Authorization = `Bearer ${key}`;
-  const r = await fetch(`${base}/rest/v1/articles?select=id,title,body,source_url&is_bot=eq.true&media=eq.%5B%5D&order=id.desc&limit=500`, { headers });
-  if (!r.ok) { console.error(`Supabase error ${r.status}: ${await r.text()}`); process.exit(1); }
-  const list = await r.json();
-  console.log(`${list.length} bot items without photos`);
+  return {
+    async get(query) {
+      const r = await fetch(`${base}/rest/v1/articles?${query}`, { headers });
+      if (!r.ok) throw new Error(`Supabase error ${r.status}: ${await r.text()}`);
+      return r.json();
+    },
+    async patch(id, data) {
+      const r = await fetch(`${base}/rest/v1/articles?id=eq.${id}`, { method: "PATCH", headers, body: JSON.stringify(data) });
+      return r.ok ? null : `${r.status} ${await r.text()}`;
+    },
+    async insert(rows) {
+      const r = await fetch(`${base}/rest/v1/articles?on_conflict=source_url`, {
+        method: "POST", headers: { ...headers, Prefer: "resolution=ignore-duplicates,return=representation" }, body: JSON.stringify(rows),
+      });
+      const t = await r.text();
+      if (!r.ok) throw new Error(`Supabase error ${r.status}: ${t}`);
+      return JSON.parse(t || "[]").length;
+    },
+  };
+}
+
+const SPEC_NAMES = { civil: Object.keys(SPECS.civil), mechanical: Object.keys(SPECS.mechanical) };
+const sourceNameOf = (link, body) => {
+  const k = (link.match(/sciencedaily|techxplore|news\.mit|ethz|nist/) || [])[0];
+  return (k && { sciencedaily: "ScienceDaily", techxplore: "Tech Xplore", "news.mit": "MIT News", ethz: "ETH Zürich", nist: "NIST" }[k])
+    || ((body || "").match(/\*Source: ([^.*]+)\./) || [])[1] || "the source";
+};
+const journalOf = (body) => ((body || "").match(/\*Published in (.+?) \(MDPI\)/) || [])[1];
+const textOf = (a) => [a.summary, (a.body || "").replace(/\*\*Authors:\*\*.*\n/, "").replace(/\*\*Abstract\*\*/, "")].filter(Boolean).join(" ").slice(0, 600);
+
+// ---------------------------------------------------------------- task: photos for items already on the site
+if (TASK === "backfill_images") {
+  const api = db();
+  const list = await api.get("select=id,title,body,source_url&is_bot=eq.true&media=eq.%5B%5D&order=id.desc&limit=500");
+  console.log(`${list.length} collected items without photos`);
   let done = 0;
   for (const a of list) {
     const link = a.source_url || "";
-    const research = /mdpi\.com/.test(link);
-    const sourceName = (link.match(/sciencedaily|techxplore|news\.mit|ethz|nist/) && { sciencedaily: "ScienceDaily", techxplore: "Tech Xplore", "news.mit": "MIT News", ethz: "ETH Zürich", nist: "NIST" }[link.match(/sciencedaily|techxplore|news\.mit|ethz|nist/)[0]])
-      || ((a.body || "").match(/\*Source: ([^.*]+)\./) || [])[1] || "the source";
-    const journal = ((a.body || "").match(/\*Published in (.+?) \(MDPI\)/) || [])[1];
-    const media = await findImages(link, { kind: research ? "research" : "rnd", sourceName, journal });
+    const html = await fetchPage(link);
+    const media = findImages(html, link, { kind: isMdpi(link) ? "research" : "rnd", sourceName: sourceNameOf(link, a.body), journal: journalOf(a.body) });
     if (!media.length) { console.log(`  -  #${a.id} no photo  ${a.title.slice(0, 70)}`); continue; }
-    if (DRY_RUN) { console.log(`  +  #${a.id} ${media.length} photo(s)  ${a.title.slice(0, 70)}`); done++; continue; }
-    const u = await fetch(`${base}/rest/v1/articles?id=eq.${a.id}`, { method: "PATCH", headers, body: JSON.stringify({ media }) });
-    if (u.ok) { done++; console.log(`  +  #${a.id} ${media.length} photo(s)  ${a.title.slice(0, 70)}`); }
-    else console.log(`  !  #${a.id} ${u.status} ${await u.text()}`);
+    const err = DRY_RUN ? null : await api.patch(a.id, { media });
+    console.log(err ? `  !  #${a.id} ${err}` : `  +  #${a.id} ${media.length} photo(s)  ${a.title.slice(0, 70)}`);
+    if (!err) done++;
     await sleep(500);
   }
   console.log(`\nDone: photos added to ${done} items${DRY_RUN ? " (DRY_RUN, nothing saved)" : ""}.`);
   process.exit(0);
 }
 
-// ---------------------------------------------------------------- main
+// ---------------------------------------------------------------- task: full text for MDPI and NIST items already on the site
+if (TASK === "backfill_fulltext") {
+  const api = db();
+  const list = await api.get("select=id,title,body,source_url&is_bot=eq.true&status=eq.approved" +
+    "&or=(source_url.ilike.*mdpi.com*,source_url.ilike.*nist.gov/news-events*)&order=id.desc&limit=500");
+  const todo = list.filter((a) => !/\n## (Full text|From the paper)\n/.test(a.body || "") && !/public domain in the United States/.test(a.body || ""));
+  console.log(`${todo.length} of ${list.length} MDPI/NIST items need the full text`);
+  let done = 0;
+  for (const a of todo) {
+    const ft = fullTextOf(await fetchPage(a.source_url), a.source_url);
+    if (!ft) { console.log(`  -  #${a.id} no text found  ${a.title.slice(0, 70)}`); continue; }
+    const body = withFullText(a.body, a.source_url, ft, journalOf(a.body));
+    const err = DRY_RUN ? null : await api.patch(a.id, { body });
+    console.log(err ? `  !  #${a.id} ${err}` : `  +  #${a.id} ${ft.words} words${ft.partial ? " (intro + conclusions)" : ""}  ${a.title.slice(0, 60)}`);
+    if (!err) done++;
+    await sleep(800);
+  }
+  console.log(`\nDone: full text added to ${done} items${DRY_RUN ? " (DRY_RUN, nothing saved)" : ""}.`);
+  process.exit(0);
+}
+
+// ---------------------------------------------------------------- task: AI re-check of items already on the site
+if (TASK === "recheck") {
+  const api = db();
+  const list = await api.get("select=id,title,summary,body,category,specialization&is_bot=eq.true&status=eq.approved&order=id.desc&limit=600");
+  console.log(`Checking ${list.length} published collected items…`);
+  const verdicts = await aiReview(list.map((a) => ({ title: a.title, text: textOf(a), category: a.category, specialization: a.specialization })), SPEC_NAMES);
+  if (!verdicts) { console.error("The AI check is unavailable, nothing changed. Is `models: read` set in the workflow permissions?"); process.exit(1); }
+  let off = 0, moved = 0;
+  for (const [i, a] of list.entries()) {
+    const v = verdicts.get(i);
+    if (!v) continue;
+    let change = null;
+    if (!v.keep) { change = { status: "rejected", review_note: `AI check: ${v.reason || "not civil or mechanical engineering"}`.slice(0, 300) }; off++; }
+    else if (v.category !== a.category || (v.specialization && v.specialization !== a.specialization)) {
+      change = { category: v.category, specialization: v.specialization || a.specialization };
+      if (change.specialization && !SPEC_NAMES[change.category].includes(change.specialization)) change.specialization = null;
+      moved++;
+    }
+    if (!change) continue;
+    const err = DRY_RUN ? null : await api.patch(a.id, change);
+    console.log(err ? `  !  #${a.id} ${err}` : `  ${v.keep ? "~" : "x"}  #${a.id} ${v.keep ? `→ ${change.category}/${change.specialization || "general"}` : `off-topic: ${v.reason}`}  ${a.title.slice(0, 70)}`);
+  }
+  console.log(`\nDone: ${off} unpublished as off-topic, ${moved} moved to a better topic, ${verdicts.size} checked${DRY_RUN ? " (DRY_RUN, nothing saved)" : ""}.`);
+  process.exit(0);
+}
+
+// ---------------------------------------------------------------- task: collect (main)
 const now = Date.now();
 const maxAgeMs = MAX_AGE_DAYS * 864e5;
 const seenLinks = new Set(), seenTitles = new Set();
-const buckets = new Map(); // "cat|spec" -> [{rank, date, row}]
+const candidates = []; // {kind, date, row}
 
 for (const src of SOURCES) {
   let items;
@@ -306,12 +418,32 @@ for (const src of SOURCES) {
     if (seenLinks.has(row.source_url) || seenTitles.has(norm)) continue;
     seenLinks.add(row.source_url);
     seenTitles.add(norm);
-    const key = `${cls.cat}|${cls.spec || ""}`;
-    if (!buckets.has(key)) buckets.set(key, []);
-    buckets.get(key).push({ kind: src.kind, date: it.date || new Date(), row });
+    candidates.push({ kind: src.kind, date: it.date || new Date(), row });
     kept++;
   }
   console.log(`  ${String(items.length).padStart(3)} items, ${String(kept).padStart(3)} relevant  ${src.name || "Google News"}  ${src.url.slice(0, 70)}`);
+}
+
+// AI check: drop what isn't civil/mechanical engineering, correct the field and specialization
+console.log(`\nAI check of ${candidates.length} candidates…`);
+const verdicts = candidates.length
+  ? await aiReview(candidates.map((c) => ({ title: c.row.title, text: c.row._meta.text, category: c.row.category, specialization: c.row.specialization })), SPEC_NAMES)
+  : new Map();
+const checked = [];
+for (const [i, c] of candidates.entries()) {
+  const v = verdicts?.get(i);
+  if (v && !v.keep) { console.log(`  x  ${c.row.title.slice(0, 80)}  (${v.reason})`); continue; }
+  if (v) { c.row.category = v.category; c.row.specialization = v.specialization; }
+  else c.row.status = "pending"; // no AI verdict: an editor decides (Admin → Review, "Approve selected")
+  checked.push(c);
+}
+if (!verdicts) console.log("  AI check unavailable: keyword rules only, everything goes to the review queue.");
+
+const buckets = new Map(); // "cat|spec" -> [{kind, date, row}]
+for (const c of checked) {
+  const key = `${c.row.category}|${c.row.specialization || ""}`;
+  if (!buckets.has(key)) buckets.set(key, []);
+  buckets.get(key).push(c);
 }
 
 const rows = [];
@@ -331,18 +463,22 @@ for (const [key, list] of buckets) {
   }
 }
 
-// Photos, a few pages at a time
+// Source pages, a few at a time: photos, and the full text where the licence allows it
 for (let i = 0; i < rows.length; i += 4)
-  await Promise.all(rows.slice(i, i + 4).map(async (r) => { r.media = await findImages(r.source_url, r._img); }));
-for (const r of rows) delete r._img;
+  await Promise.all(rows.slice(i, i + 4).map(async (r) => {
+    const html = await fetchPage(r.source_url);
+    r.media = findImages(html, r.source_url, r._meta);
+    r.body = withFullText(r.body, r.source_url, fullTextOf(html, r.source_url), r._meta.journal);
+  }));
+for (const r of rows) delete r._meta;
 
 console.log(`\nSelected ${rows.length} items:`);
-for (const r of rows) console.log(`  [${r.category}/${r.specialization || "general"}] ${r.media.length ? `(${r.media.length} photo) ` : ""}${r.title.slice(0, 90)}`);
+for (const r of rows) console.log(`  [${r.category}/${r.specialization || "general"}]${r.status === "pending" ? " (review)" : ""} ${r.media.length ? `(${r.media.length} photo) ` : ""}${/\n## (Full text|From the paper)\n|public domain in the United States/.test(r.body) ? "(full text) " : ""}${r.title.slice(0, 90)}`);
 
 if (!rows.length) { console.log("Nothing new."); process.exit(0); }
 if (DRY_RUN) { console.log("\nDRY_RUN: nothing posted."); process.exit(0); }
 try {
-  const added = await postRows(rows);
+  const added = await db().insert(rows);
   console.log(`\nDone: ${added} new items posted (${rows.length - added} were already on the site).`);
 } catch (e) {
   console.error(e.message);
