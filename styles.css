@@ -688,3 +688,4 @@ button.stat { font: inherit; color: inherit; text-align: left; cursor: pointer; 
 .wz-mode[hidden] { display: none; }
 .wz-mode button { border: 0; background: transparent; color: var(--ink); padding: 0 10px; height: 28px; font: 500 .8rem var(--sans); cursor: pointer; }
 .wz-mode button:hover:not(.on) { background: var(--soft); }
+.prose ul, .prose ol, .prose table, .prose pre, .prose blockquote, .prose h2, .prose h3 { clear: left; }
