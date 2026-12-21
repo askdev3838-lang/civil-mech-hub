@@ -397,6 +397,21 @@ await writeFile(path.join(ROOT, "a/index.html"), listPage({
   extra: `<h3>Civil engineering</h3>${topicLinks("civil")}<h3>Mechanical engineering</h3>${topicLinks("mechanical")}`,
 }));
 
+// Home feed as a static file: the first pages of the home list, so most visits never query the database.
+// app.js reads it when there is no filter or search, and falls back to Supabase if it is missing or stale.
+const FEED_SIZE = 60; // 5 pages of 12
+const sourceLine = (body) => ((body || "").match(/\*Source: [^*]*\*|\*\*Source:\*\* [^\n]+/) || [""])[0];
+await writeFile(path.join(ROOT, "feed.json"), JSON.stringify({
+  generated_at: new Date().toISOString(),
+  total: articles.length,
+  items: articles.slice(0, FEED_SIZE).map((a) => ({
+    id: a.id, title: a.title, summary: a.summary, category: a.category, specialization: a.specialization,
+    is_bot: a.is_bot, source_url: a.source_url, published_at: a.published_at,
+    media: imagesOf(a).slice(0, 1), mins: readMins(a), body: sourceLine(a.body),
+    author: a.author ? { full_name: a.author.full_name, college: a.author.college } : null,
+  })),
+}));
+
 const iso = (d) => (d ? new Date(d).toISOString().slice(0, 10) : "");
 await writeFile(path.join(ROOT, "sitemap.xml"), `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
@@ -406,4 +421,4 @@ ${urls.map((u) => `  <url><loc>${esc(u.loc)}</loc>${u.lastmod ? `<lastmod>${iso(
 // Only takes effect when the site is served from the root of a domain (custom domain or <user>.github.io).
 await writeFile(path.join(ROOT, "robots.txt"), `User-agent: *\nAllow: /\n\nSitemap: ${SITE}sitemap.xml\n`);
 
-console.log(`Wrote ${articles.length} article pages, topic pages, a/index.html, sitemap.xml (${urls.length} URLs), robots.txt`);
+console.log(`Wrote ${articles.length} article pages, topic pages, a/index.html, feed.json, sitemap.xml (${urls.length} URLs), robots.txt`);

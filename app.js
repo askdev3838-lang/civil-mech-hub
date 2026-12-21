@@ -312,7 +312,7 @@ function sourceInfo(a) {
 }
 const kindLabel = (k) => ({ research: "Research paper", rnd: "R&D news", patent: "Patent & invention", member: "Article" })[k];
 const initials = (name) => (name || "?").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
-const readMins = (a) => Math.max(1, Math.round(((a.body || "") + " " + (a.summary || "")).split(/\s+/).length / 230));
+const readMins = (a) => a.mins || Math.max(1, Math.round(((a.body || "") + " " + (a.summary || "")).split(/\s+/).length / 230));
 // Research papers from the bot start with "**Authors:** A, B, C et al." — shown in the byline instead
 function splitAuthors(body) {
   const m = String(body || "").match(/^\*\*Authors:\*\*\s*(.+)\n+/);
@@ -387,6 +387,18 @@ function articleCard(a) {
       ${isAdmin() ? `<button class="linkish admin-del" data-del-card="${a.id}" title="Admin: delete this article">Delete</button>` : ""}
     </div>
   </article>`;
+}
+
+// Static home feed written by bot/build_pages.mjs (refreshed every 6 hours and after each bot run).
+// Used for the unfiltered home list so most visits don't touch the database; stale or missing → live query.
+const FEED_MAX_AGE = 12 * 3600 * 1000;
+let feedPromise = null;
+function loadFeed() {
+  feedPromise ||= fetch("feed.json", { cache: "no-cache" })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((f) => (f && Array.isArray(f.items) && Date.now() - new Date(f.generated_at) < FEED_MAX_AGE ? f : null))
+    .catch(() => null);
+  return feedPromise;
 }
 
 async function pageHome() {
@@ -472,6 +484,9 @@ async function pageHome() {
     location.hash = link({ spec: e.target.value, page: "" });
   });
 
+  // Admins always see live data (so deletes and approvals show at once)
+  const feed = !f.cat && !f.kind && !f.q && !isAdmin() ? await loadFeed() : null;
+  const fromFeed = feed && ((page + 1) * PAGE_SIZE <= feed.items.length || feed.items.length === feed.total);
   let query = sb
     .from("articles")
     .select("id,title,summary,body,category,specialization,is_bot,source_url,media,published_at,author:profiles(full_name,college)", { count: "exact" })
@@ -487,7 +502,9 @@ async function pageHome() {
   const q = cleanQ(f.q);
   if (q) query = query.or(`title.ilike.%${q}%,summary.ilike.%${q}%,specialization.ilike.%${q}%`);
 
-  const { data, count, error } = await query;
+  const { data, count, error } = fromFeed
+    ? { data: feed.items.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE), count: feed.total }
+    : await query;
   if (error) throw error;
   const list = document.getElementById("list");
   list.innerHTML = data.length
