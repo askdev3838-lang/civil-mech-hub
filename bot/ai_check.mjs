@@ -24,6 +24,7 @@ function provider() {
   };
   return null;
 }
+export const aiConfigured = () => (process.env.AI_CHECK || "").toLowerCase() !== "off" && !!provider();
 const BATCH = 15;
 
 const SYSTEM = (specs) => `You are the editor of CoreEngineers, a website ONLY for civil engineering and mechanical engineering.

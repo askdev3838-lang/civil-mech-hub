@@ -35,7 +35,7 @@
  */
 
 import { mdpiFullText, nistFullText } from "./fulltext.mjs";
-import { aiReview } from "./ai_check.mjs";
+import { aiReview, aiConfigured } from "./ai_check.mjs";
 
 const TASK = process.env.BOT_TASK || (process.env.BACKFILL ? "backfill_images" : "collect");
 
@@ -366,11 +366,16 @@ if (TASK === "backfill_fulltext") {
 
 // ---------------------------------------------------------------- task: AI re-check of items already on the site
 if (TASK === "recheck") {
+  if (!aiConfigured()) {
+    // Not an error in the bot: the AI just isn't set up yet. Show a warning, not a failed run.
+    console.log("::warning title=AI check not set up::Add the CF_ACCOUNT_ID and CF_AI_TOKEN secrets (Settings → Secrets and variables → Actions), then run recheck again. Nothing was changed.");
+    process.exit(0);
+  }
   const api = db();
   const list = await api.get("select=id,title,summary,body,category,specialization&is_bot=eq.true&status=eq.approved&order=id.desc&limit=600");
   console.log(`Checking ${list.length} published collected items…`);
   const verdicts = await aiReview(list.map((a) => ({ title: a.title, text: textOf(a), category: a.category, specialization: a.specialization })), SPEC_NAMES);
-  if (!verdicts) { console.error("The AI check is unavailable, nothing changed. Are the CF_ACCOUNT_ID and CF_AI_TOKEN secrets set (Settings → Secrets → Actions)?"); process.exit(1); }
+  if (!verdicts) { console.error("The AI check is unavailable, nothing changed. See the lines above: a 401/403 means the CF_AI_TOKEN or CF_ACCOUNT_ID secret is wrong."); process.exit(1); }
   let off = 0, moved = 0;
   for (const [i, a] of list.entries()) {
     const v = verdicts.get(i);
