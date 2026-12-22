@@ -1533,9 +1533,9 @@ async function loadProfileSocial(p, list) {
   let followers = fr.count || 0;
   const likes = (st.data || []).reduce((n, r) => n + (r.likes || 0), 0);
   const draw = () => {
-    slot.innerHTML = `<div><dt>Followers</dt><dd><button type="button" class="stat-link" data-people="followers">${followers}</button></dd></div>
-      <div><dt>Following</dt><dd><button type="button" class="stat-link" data-people="following">${fg.count || 0}</button></dd></div>
-      ${list.length ? `<div><dt>Likes received</dt><dd>${likes}</dd></div>` : ""}`;
+    slot.innerHTML = `<div class="pf-stat in"><dt>Followers</dt><dd><button type="button" class="stat-link" data-people="followers">${followers}</button></dd></div>
+      <div class="pf-stat in"><dt>Following</dt><dd><button type="button" class="stat-link" data-people="following">${fg.count || 0}</button></dd></div>
+      ${list.length ? `<div class="pf-stat in"><dt>Likes received</dt><dd>${likes}</dd></div>` : ""}`;
   };
   draw();
   slot.hidden = false;
@@ -2664,6 +2664,76 @@ async function squarePhoto(file, size = 400) {
   return blob; // Safari may give PNG instead of WebP; the upload uses blob.type
 }
 
+// Small article tile for profile pages
+function profileTile(a) {
+  const s = sourceInfo(a);
+  const img = (a.media || []).find(isImage) || (a.is_bot ? null : bodyImage(a.body));
+  return `<article class="pf-tile reveal">
+    <a class="pf-tile-img${img ? "" : " none"}" href="#/article/${a.id}" tabindex="-1" aria-hidden="true">${img
+      ? `<img src="${esc(safeUrl(img.url))}" alt="" loading="lazy" referrerpolicy="no-referrer">`
+      : `<span>${esc(catLabel(a.category))}</span>`}</a>
+    <div class="pf-tile-body">
+      <div class="pf-tile-meta"><span class="kindtag ${s.kind}">${s.label}</span>${a.specialization ? `<span>${esc(a.specialization)}</span>` : ""}</div>
+      <h3 dir="auto"><a href="#/article/${a.id}">${esc(a.title)}</a></h3>
+      ${a.summary ? `<p dir="auto">${esc(a.summary)}</p>` : ""}
+      <div class="pf-tile-foot">${fmtDate(a.published_at)} · ${readMins(a)} min read</div>
+    </div>
+  </article>`;
+}
+
+// Share a page: native share sheet on phones, otherwise a small menu
+function shareMenuHtml(label = "Share") {
+  return `<div class="share-menu"><button type="button" class="btn small ghost" data-share-toggle aria-expanded="false">↗ ${label}</button>
+    <div class="share-pop" hidden>
+      <button type="button" data-share="copy">🔗 Copy link</button>
+      <button type="button" data-share="linkedin">in&nbsp; LinkedIn</button>
+      <button type="button" data-share="whatsapp">💬 WhatsApp</button>
+      <button type="button" data-share="x">𝕏&nbsp; X (Twitter)</button>
+    </div></div>`;
+}
+function wireShare(root, url, text) {
+  const box = root.querySelector(".share-menu");
+  if (!box) return;
+  const pop = box.querySelector(".share-pop"), tog = box.querySelector("[data-share-toggle]");
+  const close = () => { pop.hidden = true; tog.setAttribute("aria-expanded", "false"); };
+  tog.addEventListener("click", async () => {
+    if (navigator.share && matchMedia("(pointer: coarse)").matches) { try { await navigator.share({ title: text, url }); } catch { /* cancelled */ } return; }
+    pop.hidden = !pop.hidden; tog.setAttribute("aria-expanded", String(!pop.hidden));
+  });
+  document.addEventListener("click", function off(e) { if (!box.isConnected) return document.removeEventListener("click", off); if (!box.contains(e.target)) close(); });
+  const u = encodeURIComponent(url), t = encodeURIComponent(text);
+  pop.addEventListener("click", async (e) => {
+    const k = e.target.closest("[data-share]")?.dataset.share;
+    if (!k) return;
+    close();
+    if (k === "copy") { try { await navigator.clipboard.writeText(url); toast("Link copied"); } catch { prompt("Copy this link:", url); } return; }
+    const href = { linkedin: `https://www.linkedin.com/sharing/share-offsite/?url=${u}`, whatsapp: `https://wa.me/?text=${t}%20${u}`, x: `https://twitter.com/intent/tweet?url=${u}&text=${t}` }[k];
+    window.open(href, "_blank", "noopener");
+  });
+}
+
+// Fade sections in as they scroll into view, and count numbers up
+function animateIn(root) {
+  const els = [...root.querySelectorAll(".reveal")];
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (reduce || !("IntersectionObserver" in window)) { els.forEach((el) => el.classList.add("in")); return; }
+  const io = new IntersectionObserver((list) => list.forEach((en) => {
+    if (!en.isIntersecting) return;
+    io.unobserve(en.target);
+    const sib = [...en.target.parentElement.children].filter((x) => x.classList.contains("reveal"));
+    en.target.style.transitionDelay = `${Math.min(sib.indexOf(en.target), 8) * 60}ms`;
+    en.target.classList.add("in");
+  }), { rootMargin: "0px 0px -40px 0px" });
+  els.forEach((el) => io.observe(el));
+}
+function countUp(el) {
+  const end = parseInt(el.textContent, 10);
+  if (!(end > 1) || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const t0 = performance.now(), dur = Math.min(1200, 400 + end * 20);
+  const tick = (t) => { const k = Math.min(1, (t - t0) / dur); el.textContent = Math.round(end * (1 - Math.pow(1 - k, 3))); if (k < 1) requestAnimationFrame(tick); };
+  el.textContent = "0"; requestAnimationFrame(tick);
+}
+
 async function pageProfile(id) {
   view(`<p class="muted">Loading…</p>`);
   const [{ data: p, error }, { data: arts }] = await Promise.all([
@@ -2681,72 +2751,93 @@ async function pageProfile(id) {
   const stage = p.year_of_passing > new Date().getFullYear() ? `Student, graduating in ${p.year_of_passing}` : `Graduated in ${p.year_of_passing}`;
   const li = p.linkedin_url && safeUrl(p.linkedin_url), web = p.website_url && safeUrl(p.website_url);
   const comp = own ? profileCompleteness(p) : null;
+  const showNudge = own && comp.pct < 100 && localStorage.getItem(`ce_nudge_off_${p.id}`) !== String(comp.pct);
   const first = esc(p.full_name.split(" ")[0]);
   const extraLinks = (Array.isArray(p.links) ? p.links : []).filter((l) => l && safeUrl(l.url));
   const achs = (Array.isArray(p.achievements) ? p.achievements : []).filter((x) => x && x.title)
     .sort((x, y) => (+y.year || 0) - (+x.year || 0));
-  const achHtml = achs.length ? `<ul class="ach-list">${achs.map((x) => {
-      const [icon, label] = ACH_KINDS[x.kind] || ACH_KINDS.other;
-      const u = x.url && safeUrl(x.url);
-      return `<li class="ach"><span class="ach-ic" aria-hidden="true">${icon}</span><div>
-        <div class="ach-t" dir="auto">${u ? `<a href="${esc(u)}" target="_blank" rel="noopener nofollow">${esc(x.title)} ↗</a>` : esc(x.title)}</div>
-        <div class="ach-m">${label}${x.org ? ` · ${esc(x.org)}` : ""}${x.year ? ` · ${esc(x.year)}` : ""}</div></div></li>`;
-    }).join("")}</ul>` : "";
+  const linkBtn = (href, label) => `<a class="pf-link" href="${esc(href)}" target="_blank" rel="noopener nofollow">${esc(label)} <span aria-hidden="true">↗</span></a>`;
+  const stat = (n, label) => `<div class="pf-stat reveal"><dt>${label}</dt><dd data-count>${n}</dd></div>`;
+  // where each missing item is edited
+  const fixLink = { "a photo": "photo", "a headline": "about", "an About section": "about", "your workplace": "about", "your city": "about", skills: "about",
+    "your LinkedIn": "links", "an achievement": "ach", "your specialization": "edu" };
 
-  view(`<div class="profile">
-    ${own && comp.pct < 100 ? `<div class="notice profile-nudge">
-        <div><b>Your profile is ${comp.pct}% complete.</b> Add ${comp.missing.slice(0, 3).join(", ")}${comp.missing.length > 3 ? " and more" : ""} so readers and editors know who you are.
-          <span class="meter"><span style="width:${comp.pct}%"></span></span></div>
-        <a class="btn small" href="#/profile">Complete your profile</a></div>` : ""}
-    <section class="profile-head">
-      ${avatarHtml(p, p.full_name, "xl")}
-      <div class="profile-id">
-        <h1>${esc(p.full_name)}${p.college_verified ? ` <span class="badge" title="College confirmed by the editors">✓ verified</span>` : ""}${p.role === "admin" ? ` <span class="badge editor">editor</span>` : ""}</h1>
-        <p class="headline">${esc(p.headline || p.specialization || p.stream)}</p>
-        <ul class="profile-meta">
-          <li><span aria-hidden="true">🎓</span> ${esc(p.college)}, ${esc(p.country)}</li>
-          ${p.organization ? `<li><span aria-hidden="true">🏢</span> ${esc(p.organization)}</li>` : ""}
-          ${p.city ? `<li><span aria-hidden="true">📍</span> ${esc(p.city)}</li>` : ""}
-          <li><span aria-hidden="true">🗓</span> Member since ${fmtDate(p.created_at)}</li>
-        </ul>
-        <div class="profile-links">
-          ${li ? `<a class="btn small ghost" href="${esc(li)}" target="_blank" rel="noopener nofollow">LinkedIn ↗</a>` : ""}
-          ${web ? `<a class="btn small ghost" href="${esc(web)}" target="_blank" rel="noopener nofollow">Website ↗</a>` : ""}
-          ${extraLinks.map((l) => `<a class="btn small ghost" href="${esc(safeUrl(l.url))}" target="_blank" rel="noopener nofollow">${esc(l.label || (LINK_KINDS[l.kind] || LINK_KINDS.other)[0])} ↗</a>`).join("")}
-          ${own ? `<a class="btn small" href="#/profile">Edit profile</a><a class="btn small ghost" href="#/mine">My articles &amp; drafts</a>` : followButton(p.id)}
+  view(`<div class="pf">
+    <section class="pf-hero">
+      <div class="pf-cover" aria-hidden="true"><span>${esc(catLabel(streamCat(p.stream)))} engineering</span></div>
+      <div class="pf-head">
+        <div class="pf-avatar">${avatarHtml(p, p.full_name, "xl")}</div>
+        <div class="pf-id">
+          <h1>${esc(p.full_name)}${p.college_verified ? ` <span class="badge" title="College confirmed by the editors">✓ verified</span>` : ""}${p.role === "admin" ? ` <span class="badge editor">editor</span>` : ""}</h1>
+          <p class="pf-headline">${esc(p.headline || p.specialization || p.stream)}</p>
+          <ul class="pf-meta">
+            <li><span aria-hidden="true">🎓</span> ${esc(p.college)}, ${esc(p.country)}</li>
+            ${p.organization ? `<li><span aria-hidden="true">🏢</span> ${esc(p.organization)}</li>` : ""}
+            ${p.city ? `<li><span aria-hidden="true">📍</span> ${esc(p.city)}</li>` : ""}
+            <li><span aria-hidden="true">🗓</span> Member since ${fmtDate(p.created_at)}</li>
+          </ul>
+          ${li || web || extraLinks.length ? `<div class="pf-links">
+            ${li ? linkBtn(li, "LinkedIn") : ""}${web ? linkBtn(web, "Website") : ""}
+            ${extraLinks.map((l) => linkBtn(safeUrl(l.url), l.label || (LINK_KINDS[l.kind] || LINK_KINDS.other)[0])).join("")}
+          </div>` : ""}
+        </div>
+        <div class="pf-actions">
+          ${own ? `<a class="btn small" href="#/profile">✎ Edit profile</a><a class="btn small ghost" href="#/mine">My articles &amp; drafts</a>` : followButton(p.id)}
+          ${shareMenuHtml(own ? "Share my profile" : "Share profile")}
         </div>
       </div>
-      <dl class="profile-stats">
-        <div><dt>Articles</dt><dd>${list.length}</dd></div>
-        <div><dt>Minutes of reading</dt><dd>${mins}</dd></div>
-        ${p.experience_years != null ? `<div><dt>Years of experience</dt><dd>${p.experience_years}</dd></div>` : ""}
-        ${achs.length ? `<div><dt>Achievements</dt><dd>${achs.length}</dd></div>` : ""}
+      <dl class="pf-stats">
+        ${stat(list.length, "Articles")}
+        ${stat(mins, "Minutes of reading")}
+        ${p.experience_years != null ? stat(p.experience_years, "Years of experience") : ""}
+        ${achs.length ? stat(achs.length, "Achievements") : ""}
         <div id="profile-social" class="ps-social" hidden></div>
       </dl>
     </section>
-    <div class="profile-grid">
-      <aside class="profile-side">
-        <section class="side-box"><h4>About</h4>${p.bio
+
+    <div class="pf-grid">
+      <aside class="pf-side">
+        ${showNudge ? `<section class="side-box pf-nudge reveal">
+          <div class="pf-ring" style="--p:${comp.pct}"><span>${comp.pct}%</span></div>
+          <div><h4>Complete your profile</h4>
+            <ul>${comp.missing.slice(0, 4).map((m) => `<li><a href="#/profile?s=${fixLink[m] || "about"}">Add ${esc(m)}</a></li>`).join("")}</ul>
+            <button type="button" class="linkish small" id="nudge-off">Hide for now</button></div>
+        </section>` : ""}
+        <section class="side-box reveal"><h4>About</h4>${p.bio
           ? `<div class="bio" dir="auto">${esc(p.bio).replace(/\n/g, "<br>")}</div>`
           : `<p class="muted small">${own ? "Tell readers about yourself: what you work on, what you're learning and what you like to write about." : "No bio yet."}</p>`}</section>
-        <section class="side-box"><h4>Field &amp; education</h4><dl class="facts">
+        <section class="side-box reveal"><h4>Field &amp; education</h4><dl class="facts">
           <dt>Stream</dt><dd>${esc(p.stream)}</dd>
           ${p.specialization ? `<dt>Specialization</dt><dd><a href="${topicHref(streamCat(p.stream), p.specialization)}">${esc(p.specialization)}</a></dd>` : ""}
           <dt>College</dt><dd>${esc(p.college)}</dd>
           <dt>Status</dt><dd>${esc(stage)}</dd>
         </dl></section>
-        ${(p.skills || []).length ? `<section class="side-box"><h4>Skills</h4><div class="skill-chips">${p.skills.map((k) => `<span class="skill">${esc(k)}</span>`).join("")}</div></section>` : ""}
+        ${(p.skills || []).length ? `<section class="side-box reveal"><h4>Skills</h4><div class="skill-chips">${p.skills.map((k) => `<span class="skill">${esc(k)}</span>`).join("")}</div></section>` : ""}
       </aside>
-      <div class="profile-main">
-        ${achs.length ? `<h2 class="profile-h">Achievements &amp; certifications</h2>${achHtml}`
-          : own && "achievements" in p ? `<div class="notice ach-empty">🏆 <b>Add your achievements:</b> awards, certifications, publications, projects or patents. <a href="#/profile?s=ach">Add them now →</a></div>` : ""}
-        <h2 class="profile-h">${own ? "Your published articles" : `Articles by ${first}`}</h2>
-        <div class="list">${list.length
-          ? list.map((a) => articleCard(a)).join("")
-          : `<div class="empty small"><p>No published articles yet.</p>${own ? `<a class="btn" href="#/write">Write your first article</a>` : ""}</div>`}</div>
+      <div class="pf-main">
+        ${achs.length ? `<section class="pf-sec"><h2 class="pf-h">Achievements &amp; certifications <span>${achs.length}</span></h2>
+          <ul class="ach-list">${achs.map((x) => {
+            const [icon, label] = ACH_KINDS[x.kind] || ACH_KINDS.other;
+            const u = x.url && safeUrl(x.url);
+            return `<li class="ach reveal" data-kind="${esc(x.kind || "other")}"><span class="ach-ic" aria-hidden="true">${icon}</span><div>
+              <div class="ach-t" dir="auto">${u ? `<a href="${esc(u)}" target="_blank" rel="noopener nofollow">${esc(x.title)} ↗</a>` : esc(x.title)}</div>
+              <div class="ach-m">${label}${x.org ? ` · ${esc(x.org)}` : ""}${x.year ? ` · ${esc(x.year)}` : ""}</div></div></li>`;
+          }).join("")}</ul></section>`
+          : own && "achievements" in p ? `<a class="pf-empty-ach reveal" href="#/profile?s=ach">🏆 <span><b>Add your achievements</b><br><span class="muted small">Awards, certifications, publications, projects or patents</span></span><span aria-hidden="true">→</span></a>` : ""}
+        <section class="pf-sec"><h2 class="pf-h">${own ? "Your published articles" : `Articles by ${first}`} <span>${list.length}</span></h2>
+          ${list.length ? `<div class="pf-tiles">${list.map(profileTile).join("")}</div>`
+            : `<div class="empty small reveal"><p>No published articles yet.</p>${own ? `<a class="btn" href="#/write">Write your first article</a>` : ""}</div>`}
+        </section>
       </div>
     </div>
   </div>`);
+  document.getElementById("nudge-off")?.addEventListener("click", (e) => {
+    localStorage.setItem(`ce_nudge_off_${p.id}`, String(comp.pct));
+    e.target.closest(".pf-nudge").remove();
+  });
+  wireShare(app, `${location.origin}${location.pathname}#/u/${p.id}`, `${p.full_name} on ${CONFIG.SITE_NAME}`);
+  app.querySelectorAll(".pf-stats [data-count]").forEach(countUp);
+  animateIn(app);
   loadProfileSocial(p, list);
   wireFollow(app);
 }
@@ -2774,47 +2865,63 @@ async function pageProfileEdit() {
       <input data-f="label" maxlength="40" aria-label="Label" placeholder="Label (optional)" value="${esc(x.label || "")}">
       <button type="button" class="row-x" data-rm-row title="Remove" aria-label="Remove">✕</button></div>`;
 
-  view(`<div class="profile-edit">
-    <div class="admin-head"><h1>Edit your profile</h1><a class="btn small ghost" href="#/u/${p.id}">View public profile</a></div>
-    <p class="muted">Everything here except your e-mail is public: it appears on your profile page and next to your articles.</p>
-    <form id="f" class="form pe-form" novalidate>
-      <fieldset class="step">
+  const secs = [["photo", "Photo"], ["about", "About you"], ["ach", "Achievements"], ["links", "Links"], ["edu", "Education & field"], ["account", "Account"]];
+  view(`<div class="pe">
+    <header class="pe-top">
+      <div><h1>Edit your profile</h1>
+        <p class="muted">Everything here except your e-mail is public: it appears on your profile page and next to your articles.</p></div>
+      <a class="btn small ghost" href="#/u/${p.id}">View public profile ↗</a>
+    </header>
+    <div class="pe-grid">
+      <aside class="pe-side">
+        <div class="pe-preview" aria-label="Preview of your profile card">
+          <div class="pe-pv-cover"></div>
+          <span id="pv-avatar">${avatarHtml(p, p.full_name, "lg")}</span>
+          <b id="pv-name">${esc(p.full_name)}</b>
+          <span id="pv-head" class="small">${esc(p.headline || p.stream)}</span>
+          <span id="pv-meta" class="small muted"></span>
+          <div class="pe-ring-row"><div class="pf-ring sm" id="pe-ring" style="--p:0"><span>0%</span></div><span class="small muted" id="pe-ring-t">complete</span></div>
+        </div>
+        <nav class="pe-nav" aria-label="Profile sections">${secs.map(([id, t], i) => `<a href="#" data-sec="${id}"><span class="num">${i + 1}</span>${t}</a>`).join("")}</nav>
+      </aside>
+      <form id="f" class="form pe-form" novalidate>
+      <fieldset class="step pe-sec" id="photo">
         <legend><span class="num">1</span> Photo</legend>
         <div class="pe-photo">
           <span id="pe-avatar">${avatarHtml(p, p.full_name, "xl")}</span>
           <div class="pe-photo-actions">
-            <label class="btn small ghost file-btn">Upload a photo<input type="file" id="photo" accept="image/jpeg,image/png,image/webp"></label>
+            <label class="btn small ghost file-btn">Upload a photo<input type="file" id="photo-in" accept="image/jpeg,image/png,image/webp"></label>
             <button type="button" class="linkish" id="photo-remove" ${p.avatar_url ? "" : "hidden"}>Remove photo</button>
             <small class="muted">A clear photo of your face works best. JPG, PNG or WebP; we crop it to a square.</small>
           </div>
         </div>
       </fieldset>
-      <fieldset class="step">
+      <fieldset class="step pe-sec" id="about">
         <legend><span class="num">2</span> About you</legend>
-        <label><span>Full name <span class="req">*</span></span><input name="full_name" required maxlength="80" autocomplete="name" value="${esc(p.full_name)}"></label>
-        <label><span>Headline</span><input name="headline" maxlength="120" value="${esc(p.headline || "")}" placeholder="e.g. Site engineer at L&amp;T · M.Tech Structural, NIT Trichy">
-          <small class="muted">One line that sums up what you do. Shown under your name.</small></label>
+        <div class="two">
+          <label><span>Full name <span class="req">*</span></span><input name="full_name" required maxlength="80" autocomplete="name" value="${esc(p.full_name)}"></label>
+          <label><span>Headline</span><input name="headline" maxlength="120" value="${esc(p.headline || "")}" placeholder="e.g. Site engineer at L&amp;T · M.Tech Structural, NIT Trichy">
+            <small class="muted">One line that sums up what you do. Shown under your name.</small></label>
+        </div>
         <label><span>About <span class="muted small" id="bio-count"></span></span>
           <textarea name="bio" id="bio" rows="5" maxlength="1500" placeholder="What you work on, your interests, projects you're proud of, what you like to write about…">${esc(p.bio || "")}</textarea></label>
-        <div class="two">
+        <div class="three">
           <label><span>Company or organisation</span><input name="organization" maxlength="120" value="${esc(p.organization || "")}" placeholder="Where you work or study now"></label>
           <label><span>City</span><input name="city" maxlength="80" autocomplete="address-level2" value="${esc(p.city || "")}" placeholder="e.g. Chennai"></label>
-        </div>
-        <div class="two">
           <label><span>Years of experience</span><input name="experience_years" type="number" inputmode="numeric" min="0" max="60" value="${p.experience_years ?? ""}" placeholder="0 if you're a student"></label>
-          <label><span>Skills</span><input name="skills" id="skills" maxlength="700" value="${esc((p.skills || []).join(", "))}" placeholder="e.g. ETABS, AutoCAD, RCC design">
-            <small class="muted">Separate with commas, up to 15.</small></label>
         </div>
+        <label><span>Skills</span><input name="skills" id="skills" maxlength="700" value="${esc((p.skills || []).join(", "))}" placeholder="e.g. ETABS, AutoCAD, RCC design">
+          <small class="muted">Separate with commas, up to 15.</small></label>
         <div class="skill-chips" id="skill-preview"></div>
       </fieldset>
-      <fieldset class="step" id="ach">
+      <fieldset class="step pe-sec" id="ach">
         <legend><span class="num">3</span> Achievements</legend>
         <p class="muted small pe-hint">Awards, certifications (e.g. AutoCAD, PMP, GATE score), papers you published, projects you worked on, patents. Newest first on your profile.</p>
         ${hasExtra ? `<div id="ach-rows">${(p.achievements || []).map(achRow).join("")}</div>
         <button type="button" class="btn small ghost" id="ach-add">+ Add an achievement</button>`
           : `<p class="notice small">Achievements can be added once the admin runs the site's database update 006.</p>`}
       </fieldset>
-      <fieldset class="step">
+      <fieldset class="step pe-sec" id="links">
         <legend><span class="num">4</span> Links</legend>
         <div class="two">
           <label><span>LinkedIn profile</span><input name="linkedin_url" type="url" maxlength="220" value="${esc(p.linkedin_url || "")}" placeholder="https://www.linkedin.com/in/your-name"></label>
@@ -2824,27 +2931,29 @@ async function pageProfileEdit() {
         <div id="link-rows">${(p.links || []).map(linkRow).join("")}</div>
         <button type="button" class="btn small ghost" id="link-add">+ Add a link</button>` : ""}
       </fieldset>
-      <fieldset class="step">
+      <fieldset class="step pe-sec" id="edu">
         <legend><span class="num">5</span> Education &amp; field</legend>
         ${p.college_verified ? `<p class="notice small">✓ Your college is verified. If you change your college or country, the ✓ badge is removed until the editors check it again.</p>` : ""}
-        <div class="two">
+        <div class="three">
           <label><span>Country <span class="req">*</span></span><select name="country" id="country" required><option>${esc(p.country)}</option></select></label>
-          <label><span>Year of passing <span class="req">*</span></span><select name="year_of_passing" required>${years.map((y) => `<option ${y === p.year_of_passing ? "selected" : ""}>${y}</option>`).join("")}</select></label>
+          <label class="span2"><span>College / University <span class="req">*</span></span>
+            <input name="college" id="college" list="colleges" required maxlength="200" autocomplete="off" value="${esc(p.college)}"><datalist id="colleges"></datalist></label>
         </div>
-        <label><span>College / University <span class="req">*</span></span>
-          <input name="college" id="college" list="colleges" required maxlength="200" autocomplete="off" value="${esc(p.college)}"><datalist id="colleges"></datalist></label>
-        <div class="two">
+        <div class="three">
           <label><span>Stream <span class="req">*</span></span><select name="stream" id="stream">${STREAMS.map((x) => `<option ${x === p.stream ? "selected" : ""}>${x}</option>`).join("")}</select></label>
           <label><span>Specialization</span><select name="specialization" id="specialization">${specOptions(streamCat(p.stream), p.specialization)}</select></label>
+          <label><span>Year of passing <span class="req">*</span></span><select name="year_of_passing" required>${years.map((y) => `<option ${y === p.year_of_passing ? "selected" : ""}>${y}</option>`).join("")}</select></label>
         </div>
       </fieldset>
-      <fieldset class="step">
+      <fieldset class="step pe-sec" id="account">
         <legend><span class="num">6</span> Account</legend>
         <p class="small">E-mail: <b>${esc(state.session.user.email)}</b> <span class="muted">(private, never shown on the site)</span></p>
         <p class="small"><a href="#/reset">Change your password</a></p>
       </fieldset>
-      <div class="pe-actions"><button class="btn big" type="submit">Save profile</button><a class="btn big ghost" href="#/u/${p.id}">Cancel</a></div>
-    </form>
+      <div class="pe-savebar"><span class="small muted" id="pe-dirty">No changes yet</span>
+        <a class="btn ghost" href="#/u/${p.id}">Cancel</a><button class="btn" type="submit">Save profile</button></div>
+      </form>
+    </div>
   </div>`);
 
   const form = document.getElementById("f");
@@ -2886,27 +2995,73 @@ async function pageProfileEdit() {
       if (k) e.target.closest(".link-row").querySelector("[data-f=kind]").value = k;
     });
     if (!(p.achievements || []).length) document.getElementById("ach-add").click();
-    if (qs().get("s") === "ach") setTimeout(() => document.getElementById("ach").scrollIntoView({ behavior: "smooth" }), 100);
   }
 
   // Photo: cropped in the browser, uploaded only when the form is saved
   let newPhoto = null, removePhoto = false;
-  const photoIn = document.getElementById("photo"), removeBtn = document.getElementById("photo-remove"), slot = document.getElementById("pe-avatar");
+  const photoIn = document.getElementById("photo-in"), removeBtn = document.getElementById("photo-remove"), slot = document.getElementById("pe-avatar");
   photoIn.addEventListener("change", async () => {
     const file = photoIn.files[0];
     if (!file) return;
     try {
       newPhoto = await squarePhoto(file);
       removePhoto = false;
-      slot.innerHTML = `<img class="avatar xl" src="${URL.createObjectURL(newPhoto)}" alt="">`;
+      const src = URL.createObjectURL(newPhoto);
+      slot.innerHTML = `<img class="avatar xl" src="${src}" alt="">`;
+      document.getElementById("pv-avatar").innerHTML = `<img class="avatar lg" src="${src}" alt="">`;
       removeBtn.hidden = false;
+      ring();
     } catch (e) { toast(e.message, "error"); }
     photoIn.value = "";
   });
   removeBtn.addEventListener("click", () => {
     newPhoto = null; removePhoto = true; removeBtn.hidden = true;
     slot.innerHTML = avatarHtml(null, p.full_name, "xl");
+    document.getElementById("pv-avatar").innerHTML = avatarHtml(null, p.full_name, "lg");
+    ring();
   });
+
+  // Live preview, completeness ring, section menu and "unsaved changes"
+  const pvMeta = () => (document.getElementById("pv-meta").textContent = [form.organization.value.trim(), form.city.value.trim()].filter(Boolean).join(" · "));
+  const ring = () => {
+    const achN = [...form.querySelectorAll('.ach-row [data-f="title"]')].filter((x) => x.value.trim()).length;
+    const c = profileCompleteness({
+      avatar_url: newPhoto || (!removePhoto && p.avatar_url), headline: form.headline.value.trim(), bio: form.bio.value.trim(),
+      specialization: form.specialization.value, organization: form.organization.value.trim(), city: form.city.value.trim(),
+      skills: parseSkills(form.skills.value), linkedin_url: form.linkedin_url.value.trim(), ...(hasExtra ? { achievements: Array(achN) } : {}) });
+    const el = document.getElementById("pe-ring");
+    el.style.setProperty("--p", c.pct);
+    el.querySelector("span").textContent = c.pct + "%";
+    document.getElementById("pe-ring-t").textContent = c.pct === 100 ? "complete, great!" : `complete · add ${c.missing[0]}`;
+  };
+  let dirty = false;
+  form.addEventListener("input", (e) => {
+    if (e.target.name === "full_name") document.getElementById("pv-name").textContent = e.target.value.trim() || p.full_name;
+    if (e.target.name === "headline") document.getElementById("pv-head").textContent = e.target.value.trim() || p.stream;
+    if (["organization", "city"].includes(e.target.name)) pvMeta();
+    if (!dirty) { dirty = true; document.getElementById("pe-dirty").textContent = "● Unsaved changes"; form.querySelector(".pe-savebar").classList.add("dirty"); }
+    ring();
+  });
+  form.addEventListener("change", ring);
+  form.addEventListener("click", (e) => { if (e.target.closest("[data-rm-row], #ach-add")) setTimeout(ring, 0); });
+  pvMeta(); ring();
+
+  const nav = document.querySelector(".pe-nav");
+  nav.addEventListener("click", (e) => {
+    const a = e.target.closest("[data-sec]");
+    if (!a) return;
+    e.preventDefault();
+    document.getElementById(a.dataset.sec).scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+  if ("IntersectionObserver" in window) {
+    const io = new IntersectionObserver((ents) => ents.forEach((en) => {
+      if (en.isIntersecting) nav.querySelectorAll("a").forEach((a) => a.classList.toggle("on", a.dataset.sec === en.target.id));
+    }), { rootMargin: "-30% 0px -60% 0px" });
+    form.querySelectorAll(".pe-sec").forEach((s) => io.observe(s));
+  }
+  const goTo = qs().get("s");
+  if (goTo && document.getElementById(goTo)) setTimeout(() => document.getElementById(goTo).scrollIntoView({ behavior: "smooth", block: "start" }), 150);
+
 
   onSubmit(form, async (d) => {
     const full_name = d.full_name.trim().replace(/\s+/g, " ");
