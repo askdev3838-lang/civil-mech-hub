@@ -21,7 +21,8 @@
  *   CF_ACCOUNT_ID, CF_AI_TOKEN  free AI check via Cloudflare Workers AI (see ai_check.mjs; AI_CHECK=off to skip)
  *   BOT_AUTO_PUBLISH   "true" (default) or "false" to send items to the review queue
  *   BOT_MAX_AGE_DAYS   how far back to look (default 3)
- *   BOT_MAX_PER_TOPIC  items per specialization per run (default 2)
+ *   BOT_TOP            publish the best N items per run (default 10), BOT_MIN_SCORE (default 6)
+ *   BOT_MAX_PER_TOPIC  at most N items per specialization per run (default 2)
  *   DRY_RUN=1          print what would be posted or changed, change nothing
  *   BOT_TASK           collect (default) | backfill_images | backfill_fulltext | recheck
  *                        backfill_images:   add photos to published collected items that have none
@@ -39,9 +40,11 @@ import { aiReview, aiConfigured } from "./ai_check.mjs";
 
 const TASK = process.env.BOT_TASK || (process.env.BACKFILL ? "backfill_images" : "collect");
 
-const MAX_AGE_DAYS = Number(process.env.BOT_MAX_AGE_DAYS || 3);
+const MAX_AGE_DAYS = Number(process.env.BOT_MAX_AGE_DAYS || 4);
 const MAX_PER_SPEC = Number(process.env.BOT_MAX_PER_TOPIC || 2);
 const MAX_GENERAL = MAX_PER_SPEC * 2; // items that fit a field but no single specialization
+const TOP = Number(process.env.BOT_TOP || 10);          // publish only the best N items per run
+const MIN_SCORE = Number(process.env.BOT_MIN_SCORE || 6); // AI knowledge score (1-10) an item needs
 const PUBLISH = (process.env.BOT_AUTO_PUBLISH || "true").toLowerCase() !== "false";
 const DRY_RUN = !!process.env.DRY_RUN;
 
@@ -80,6 +83,16 @@ const SOURCES = [
   { url: "https://news.mit.edu/rss/topic/materials-science-and-engineering", name: "MIT News", kind: "rnd", cat: null, strict: true },
   { url: "https://ethz.ch/en/news-and-events/eth-news/news/_jcr_content.feed", name: "ETH Zurich", kind: "rnd", cat: null, strict: true },
   { url: "https://www.nist.gov/news-events/news/rss.xml", name: "NIST", kind: "rnd", cat: null, strict: true },
+  { url: "https://news.mit.edu/rss/topic/engineering", name: "MIT News", kind: "rnd", cat: null, strict: true },
+  { url: "https://www.caltech.edu/about/news/rss", name: "Caltech", kind: "rnd", cat: null, strict: true },
+  { url: "https://www.cam.ac.uk/news/feed", name: "University of Cambridge", kind: "rnd", cat: null, strict: true },
+  { url: "https://news.illinois.edu/rss/", name: "University of Illinois", kind: "rnd", cat: null, strict: true },
+  { url: "https://news.ncsu.edu/feed/", name: "NC State University", kind: "rnd", cat: null, strict: true },
+  { url: "https://news.engineering.utoronto.ca/feed/", name: "University of Toronto Engineering", kind: "rnd", cat: null, strict: true },
+  { url: "https://engineering.purdue.edu/ME/News/rss", name: "Purdue Mechanical Engineering", kind: "rnd", cat: "mechanical", strict: true },
+  // Peer-reviewed journals (Nature portfolio): title + teaser, link to the paper
+  { url: "https://www.nature.com/subjects/civil-engineering.rss", name: "Nature", kind: "rnd", cat: "civil", strict: false },
+  { url: "https://www.nature.com/subjects/mechanical-engineering.rss", name: "Nature", kind: "rnd", cat: "mechanical", strict: false },
   // Patents & inventions (worldwide)
   { url: "https://www.ipwatchdog.com/feed/", name: "IPWatchdog", kind: "patent", cat: null, strict: true },
   { url: gnews('patent (concrete OR bridge OR construction OR "building material" OR tunnel OR geotechnical)'), name: null, kind: "patent", cat: "civil", strict: true },
@@ -438,35 +451,33 @@ const checked = [];
 for (const [i, c] of candidates.entries()) {
   const v = verdicts?.get(i);
   if (v && !v.keep) { console.log(`  x  ${c.row.title.slice(0, 80)}  (${v.reason})`); continue; }
+  c.score = v?.score || 0;
   if (v) { c.row.category = v.category; c.row.specialization = v.specialization; }
   else c.row.status = "pending"; // no AI verdict: an editor decides (Admin → Review, "Approve selected")
   checked.push(c);
 }
 if (!verdicts) console.log("  AI check unavailable: keyword rules only, everything goes to the review queue.");
 
-const buckets = new Map(); // "cat|spec" -> [{kind, date, row}]
-for (const c of checked) {
-  const key = `${c.row.category}|${c.row.specialization || ""}`;
-  if (!buckets.has(key)) buckets.set(key, []);
-  buckets.get(key).push(c);
-}
-
-const rows = [];
-for (const [key, list] of buckets) {
-  // Take items in turn: R&D news, research paper, patent/invention, R&D news, ... newest first within each kind
-  const byKind = { rnd: [], research: [], patent: [] };
-  for (const x of list) byKind[x.kind].push(x);
-  for (const k in byKind) byKind[k].sort((a, b) => b.date - a.date);
-  const limit = key.endsWith("|") ? MAX_GENERAL : MAX_PER_SPEC;
-  let taken = 0;
-  while (taken < limit && Object.values(byKind).some((l) => l.length)) {
-    for (const k of ["rnd", "research", "patent"]) {
-      if (taken >= limit) break;
-      const x = byKind[k].shift();
-      if (x) { rows.push(x.row); taken++; }
-    }
+// Pick the best TOP items: highest AI knowledge score first, at most 2 per specialization
+// (4 per field for items without one), and at least 3 from each field when good ones exist.
+const specKey = (c) => `${c.row.category}|${c.row.specialization || ""}`;
+const specCap = (key) => (key.endsWith("|") ? MAX_GENERAL : MAX_PER_SPEC);
+const ranked = checked
+  .filter((c) => !verdicts || c.score >= MIN_SCORE)
+  .sort((x, y) => y.score - x.score || ({ research: 0, rnd: 1, patent: 2 }[x.kind] - { research: 0, rnd: 1, patent: 2 }[y.kind]) || y.date - x.date);
+const picked = [], perSpec = new Map();
+const take = (c) => { picked.push(c); perSpec.set(specKey(c), (perSpec.get(specKey(c)) || 0) + 1); };
+const fits = (c) => !picked.includes(c) && (perSpec.get(specKey(c)) || 0) < specCap(specKey(c));
+for (const cat of ["civil", "mechanical"])
+  for (const c of ranked) {
+    if (picked.filter((p) => p.row.category === cat).length >= Math.min(3, Math.floor(TOP / 2))) break;
+    if (c.row.category === cat && fits(c)) take(c);
   }
-}
+for (const c of ranked) { if (picked.length >= TOP) break; if (fits(c)) take(c); }
+picked.sort((x, y) => y.score - x.score);
+const rows = picked.map((c) => c.row);
+console.log(verdicts ? `\nRanked ${ranked.length} good items (AI score ≥ ${MIN_SCORE}), picked the best ${rows.length}.` : `\nNo AI scores: picked the newest ${rows.length} for an editor to review.`);
+for (const c of picked) console.log(`  ${String(c.score).padStart(2)}/10  ${c.row.title.slice(0, 90)}`);
 
 // Source pages, a few at a time: photos, and the full text where the licence allows it
 for (let i = 0; i < rows.length; i += 4)

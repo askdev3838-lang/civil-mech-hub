@@ -60,6 +60,7 @@ const readMins = (a) => Math.max(1, Math.round(((a.body || "") + " " + (a.summar
 
 const SOURCE_NAMES = [
   [/mdpi\.com/, "MDPI open-access journals", "research"],
+  [/nature\.com/, "Nature journals", "research"],
   [/sciencedaily\.com/, "ScienceDaily", "rnd"],
   [/techxplore\.com/, "Tech Xplore", "rnd"],
   [/news\.mit\.edu/, "MIT News", "rnd"],

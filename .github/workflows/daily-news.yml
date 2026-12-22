@@ -2,15 +2,15 @@ name: Daily engineering research bot
 
 on:
   schedule:
-    - cron: "30 1 * * *"   # every day at 01:30 UTC (07:00 IST)
+    - cron: "30 1 */2 * *" # every 2 days at 01:30 UTC (07:00 IST)
   workflow_dispatch:        # lets you run it manually from the Actions tab
     inputs:
       max_age_days:
         description: "How many days back to look (use 30 once to fill the site)"
-        default: "3"
-      max_per_topic:
-        description: "Items per specialization"
-        default: "2"
+        default: "4"
+      top:
+        description: "How many of the best items to publish (ranked by the AI's knowledge score)"
+        default: "10"
       task:
         description: "What to do: collect = normal daily run; recheck = AI-check published items and unpublish off-topic ones; backfill_fulltext = add full text to published MDPI/NIST items; backfill_images = add photos"
         type: choice
@@ -48,8 +48,8 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
           BOT_AUTO_PUBLISH: "true"   # set to "false" to approve bot posts yourself
-          BOT_MAX_AGE_DAYS: ${{ github.event.inputs.max_age_days || '3' }}
-          BOT_MAX_PER_TOPIC: ${{ github.event.inputs.max_per_topic || '2' }}
+          BOT_MAX_AGE_DAYS: ${{ github.event.inputs.max_age_days || '4' }}
+          BOT_TOP: ${{ github.event.inputs.top || '10' }}         # best N items per run, at most 2 per specialization
           BOT_TASK: ${{ github.event.inputs.task || 'collect' }}
           DRY_RUN: ${{ github.event.inputs.dry_run == 'true' && '1' || '' }}
           # Free AI check (Cloudflare Workers AI). Without these two secrets new items go to the review queue.

@@ -416,6 +416,7 @@ async function deleteArticle(id) {
 // Where an item comes from, worked out from its link (collected items) or its author (member articles).
 const SOURCE_NAMES = [
   [/mdpi\.com/, "MDPI open-access journals", "research"],
+  [/nature\.com/, "Nature journals", "research"],
   [/sciencedaily\.com/, "ScienceDaily", "rnd"],
   [/techxplore\.com/, "Tech Xplore", "rnd"],
   [/news\.mit\.edu/, "MIT News", "rnd"],
@@ -600,6 +601,7 @@ async function pageHome() {
             ${SPECIALIZATIONS[f.cat].map((s) => `<option ${s === f.spec ? "selected" : ""}>${esc(s)}</option>`).join("")}
           </select></div>` : ""}
         ${f.q ? `<p class="searching" id="searching">Searching for <b>${esc(f.q)}</b>… · <a href="${link({ q: "", page: "" })}">clear search</a></p>` : ""}
+        <section id="featured" class="featured" hidden></section>
         <div id="list" class="list"><p class="muted">Loading…</p></div>
         <div id="pager" class="pager"></div>
       </div>
@@ -620,6 +622,8 @@ async function pageHome() {
             <li><span class="avatar sm src">ET</span><a href="https://ethz.ch/en/news-and-events/eth-news.html" target="_blank" rel="noopener">ETH Zürich</a></li>
             <li><span class="avatar sm src">SD</span><a href="https://www.sciencedaily.com/news/matter_energy/engineering/" target="_blank" rel="noopener">ScienceDaily</a></li>
             <li><span class="avatar sm src">TX</span><a href="https://techxplore.com/" target="_blank" rel="noopener">Tech Xplore</a></li>
+            <li><span class="avatar sm src">NA</span><a href="https://www.nature.com/subjects/civil-engineering" target="_blank" rel="noopener">Nature journals</a></li>
+            <li><span class="avatar sm src">UN</span><a href="https://www.cam.ac.uk/research/news" target="_blank" rel="noopener">University labs: Cambridge, Caltech, Purdue, Toronto, Illinois, NC State</a></li>
             <li><span class="avatar sm src">NI</span><a href="https://www.nist.gov/news-events/news" target="_blank" rel="noopener">NIST</a></li>
             <li><span class="avatar sm src">IP</span><a href="https://ipwatchdog.com/" target="_blank" rel="noopener">IPWatchdog (patents)</a></li>
           </ul>
@@ -649,9 +653,9 @@ async function pageHome() {
     if (f.spec) query = query.eq("specialization", f.spec);
     if (f.kind === "member") query = query.eq("is_bot", false);
     if (f.kind === "following") query = query.in("author_id", followIds.length ? followIds : ["00000000-0000-0000-0000-000000000000"]);
-    if (f.kind === "research") query = query.eq("is_bot", true).ilike("source_url", "%mdpi.com%");
+    if (f.kind === "research") query = query.eq("is_bot", true).or("source_url.ilike.%mdpi.com%,source_url.ilike.%nature.com%");
     if (f.kind === "patent") query = query.eq("is_bot", true).or("title.ilike.%patent%,source_url.ilike.%ipwatchdog%");
-    if (f.kind === "rnd") query = query.eq("is_bot", true).not("source_url", "ilike", "%mdpi.com%").not("title", "ilike", "%patent%");
+    if (f.kind === "rnd") query = query.eq("is_bot", true).not("source_url", "ilike", "%mdpi.com%").not("source_url", "ilike", "%nature.com%").not("title", "ilike", "%patent%");
     if (q && mode === "fts") query = query.textSearch("fts", q, { type: "websearch", config: "english" });
     if (q && mode === "like") for (const w of searchWords(q).length ? searchWords(q) : [q])
       query = query.or(`title.ilike.%${w}%,summary.ilike.%${w}%,specialization.ilike.%${w}%`);
@@ -681,6 +685,7 @@ async function pageHome() {
     : f.kind === "following" && !followIds.length
       ? `<div class="empty"><p>You're not following anyone yet.</p><p class="small">Open a member's profile, or scroll to the end of an article you liked, and click <b>+ Follow</b>. Their new articles will show up here.</p><a class="btn" href="${link({ kind: "member", page: "" })}">Browse member articles</a></div>`
       : `<div class="empty"><p>Nothing found.</p><p class="small">Try another specialization or tab${f.q ? ", or a different search" : ""}.</p></div>`;
+  if (!page && !f.cat && !f.kind && !f.q) loadFeatured(list);
   list.addEventListener("click", async (e) => {
     const id = e.target.dataset.delCard;
     if (id && (await deleteArticle(id))) pageHome();
@@ -693,6 +698,22 @@ async function pageHome() {
       <span class="muted small">Page ${page + 1} of ${pages}</span>
       ${page < pages - 1 ? `<a class="btn ghost" href="${link({ page: String(page + 1) })}">Older →</a>` : "<span></span>"}`;
   }
+}
+
+// Editor's picks (supabase/008_featured.sql) above the newest articles on the first home page
+async function loadFeatured(list) {
+  const box = document.getElementById("featured");
+  if (!box) return;
+  const { data, error } = await sb
+    .from("articles")
+    .select("id,title,summary,body,category,specialization,is_bot,source_url,media,published_at,author_id,author:profiles!articles_author_id_fkey(full_name,college,avatar_url)")
+    .eq("status", "approved").eq("featured", true)
+    .order("published_at", { ascending: false }).limit(3);
+  if (error || !data?.length) return; // column not there yet, or nothing featured
+  box.innerHTML = `<h3 class="feat-h">★ Editor's picks</h3>${data.map((a) => articleCard(a)).join("")}`;
+  box.hidden = false;
+  // don't show the same article twice
+  for (const a of data) list.querySelector(`.card a[href="#/article/${a.id}"]`)?.closest(".card")?.remove();
 }
 
 async function pageArticle(id) {
@@ -752,8 +773,9 @@ async function pageArticle(id) {
   const shareUrl = encodeURIComponent(location.href), shareText = encodeURIComponent(a.title);
 
   view(`<article class="read wide">
-    ${a.status === "pending" ? `<div class="notice">⏳ <b>Waiting for review.</b> Only you and the editors can see this page until it's approved.</div>` : ""}
-    ${a.status === "rejected" ? `<div class="notice rejected"><b>Not published.</b>${a.review_note ? ` Reason: ${esc(a.review_note)}.` : ""} Edit the article and submit it again.</div>` : ""}
+    ${isAdmin() ? adminBarHtml(a) : ""}
+    ${a.status === "pending" && !isAdmin() ? `<div class="notice">⏳ <b>Waiting for review.</b> Only you and the editors can see this page until it's approved.</div>` : ""}
+    ${a.status === "rejected" && !isAdmin() ? `<div class="notice rejected"><b>Not published.</b>${a.review_note ? ` Reason: ${esc(a.review_note)}.` : ""} Edit the article and submit it again.</div>` : ""}
     <header class="read-head">
       <div class="meta">
         <span class="kindtag ${s.kind}">${s.label}</span>
@@ -793,9 +815,7 @@ async function pageArticle(id) {
         ${a.status === "approved" && !pv.cut ? `<div class="react" id="react" hidden></div>` : ""}
         <div class="actions">
           ${mine && !a.is_bot ? `<a class="btn ghost" href="#/edit/${a.id}">Edit</a>` : ""}
-          ${isAdmin() && a.status !== "approved" ? `<button class="btn" data-act="approved">Approve &amp; publish</button>` : ""}
-          ${isAdmin() && a.status !== "rejected" ? `<button class="btn ghost" data-act="rejected">${a.status === "approved" ? "Unpublish" : "Reject"}</button>` : ""}
-          ${isAdmin() || mine ? `<button class="btn danger" data-act="delete">Delete</button>` : ""}
+          ${mine && !isAdmin() ? `<button class="btn danger" data-act="delete">Delete</button>` : ""}
         </div>
         ${a.status === "approved" ? `<section class="comments" id="comments"><h3>Comments</h3><div id="comment-list"><p class="muted">Loading…</p></div></section>` : ""}
       </div>
@@ -820,6 +840,7 @@ async function pageArticle(id) {
   if (a.status === "approved") loadReactions(a);
   wireFollow(app);
   setupTranslate(a);
+  if (isAdmin()) wireAdminBar(a);
 
   app.querySelectorAll("[data-act]").forEach((b) =>
     b.addEventListener("click", async () => {
@@ -828,6 +849,158 @@ async function pageArticle(id) {
       else if (await setStatus(a.id, act)) pageArticle(a.id);
     })
   );
+}
+
+// ------------------------------------------------------------------ admin toolbar on the article page
+// Review mode (#/article/<id>?review=1) walks through the review queue with ← → and "Approve & next".
+function adminBarHtml(a) {
+  const review = qs().get("review") === "1";
+  const st = { approved: "Published", pending: "Waiting for review", rejected: "Rejected / unpublished" }[a.status];
+  const imgs = (a.media || []).filter(isImage);
+  return `<div class="adminbar" id="adminbar">
+    <div class="ab-row">
+      <span class="ab-status st-${a.status}">${st}</span>
+      ${a.featured ? `<span class="ab-feat">★ Featured</span>` : ""}
+      <span class="small muted" id="ab-stats"></span>
+      <span class="ab-sp"></span>
+      ${review ? `<span class="ab-nav"><button class="btn ghost small" data-ab="prev" title="Previous (←)" aria-label="Previous">←</button><span class="small" id="ab-pos">…</span><button class="btn ghost small" data-ab="next" title="Next (→)" aria-label="Next">→</button></span>` : ""}
+      ${a.status !== "approved" ? `<button class="btn small" data-ab="approve">${review ? "Approve &amp; next" : "Publish"}</button>` : ""}
+      ${a.status === "pending" ? `<button class="btn ghost small" data-ab="reject">${review ? "Reject &amp; next…" : "Reject…"}</button>` : ""}
+      ${a.status === "approved" ? `<button class="btn ghost small" data-ab="unpublish">Unpublish</button>` : ""}
+      ${"featured" in a && a.status === "approved" ? `<button class="btn ghost small" data-ab="feature" title="Show it at the top of the home page">${a.featured ? "★ Unfeature" : "☆ Feature"}</button>` : ""}
+      <button class="btn ghost small" data-ab="edit">✎ Quick edit</button>
+      ${!a.is_bot ? `<a class="btn ghost small" href="#/edit/${a.id}">Full editor</a>` : ""}
+      <button class="btn danger small" data-ab="delete">Delete</button>
+    </div>
+    ${a.status === "rejected" && a.review_note ? `<p class="small ab-note">Reason given: ${esc(a.review_note)}</p>` : ""}
+    <form class="ab-panel" id="ab-reject" hidden>
+      <p><b>Why is it rejected?</b> <span class="small muted">The author will see this.</span></p>
+      <div class="ab-chips">${REJECT_REASONS.map((r) => `<button type="button" class="ab-chip" data-reason="${esc(r)}">${esc(r)}</button>`).join("")}</div>
+      <textarea name="note" rows="2" maxlength="300" required placeholder="Pick a reason above or write your own"></textarea>
+      <div class="ab-btns"><button class="btn danger small">Reject${review ? " &amp; next" : ""}</button><button type="button" class="btn ghost small" data-ab="close">Cancel</button></div>
+    </form>
+    <form class="ab-panel" id="ab-edit" hidden>
+      <label>Title<input name="title" required minlength="5" maxlength="200" value="${esc(a.title)}"></label>
+      <label>Summary <span class="small muted">shown on cards and in Google</span><textarea name="summary" rows="3" maxlength="500">${esc(a.summary || "")}</textarea></label>
+      <div class="ab-2">
+        <label>Field<select name="category">${["civil", "mechanical"].map((c) => `<option value="${c}" ${c === a.category ? "selected" : ""}>${catLabel(c)}</option>`).join("")}</select></label>
+        <label>Specialization<select name="specialization"></select></label>
+      </div>
+      ${imgs.length > 1 ? `<fieldset class="ab-covers"><legend>Cover photo</legend>${imgs.map((m, i) => `<label class="ab-cover"><input type="radio" name="cover" value="${i}" ${i === 0 ? "checked" : ""}><img src="${esc(safeUrl(m.url))}" alt="" loading="lazy" referrerpolicy="no-referrer"></label>`).join("")}</fieldset>` : ""}
+      <div class="ab-btns"><button class="btn small">Save changes</button><button type="button" class="btn ghost small" data-ab="close">Cancel</button>${!a.is_bot ? `<a class="small" href="#/edit/${a.id}">Edit the text in the full editor →</a>` : ""}</div>
+    </form>
+  </div>`;
+}
+
+async function wireAdminBar(a) {
+  const bar = document.getElementById("adminbar");
+  if (!bar) return;
+  const review = qs().get("review") === "1";
+  const panels = { reject: bar.querySelector("#ab-reject"), edit: bar.querySelector("#ab-edit") };
+  const open = (k) => {
+    for (const [n, p] of Object.entries(panels)) p.hidden = n !== k || !p.hidden;
+    if (k && !panels[k].hidden) panels[k].querySelector("textarea, input")?.focus();
+  };
+
+  // Field → specialization list
+  const ef = panels.edit;
+  const fillSpec = () => {
+    const c = ef.category.value;
+    ef.specialization.innerHTML = `<option value="">General ${catLabel(c).toLowerCase()}</option>` +
+      SPECIALIZATIONS[c].map((s) => `<option ${s === a.specialization ? "selected" : ""}>${esc(s)}</option>`).join("");
+  };
+  fillSpec();
+  ef.category.addEventListener("change", fillSpec);
+
+  // Review queue: position, previous / next
+  let ids = [];
+  if (review) {
+    const { data } = await sb.from("articles").select("id").eq("status", "pending").order("created_at", { ascending: true }).limit(500);
+    ids = (data || []).map((r) => r.id);
+    const i = ids.indexOf(a.id);
+    const pos = bar.querySelector("#ab-pos");
+    if (pos) pos.textContent = i < 0 ? `${ids.length} waiting` : `${i + 1} of ${ids.length}`;
+  }
+  const go = (id) => { location.hash = id ? `#/article/${id}?review=1` : "#/admin/review"; };
+  const step = (dir) => {
+    const i = ids.indexOf(a.id);
+    const id = i < 0 ? ids[0] : ids[i + dir];
+    if (id) go(id); else toast(dir > 0 ? "That was the last one in the queue" : "This is the first one in the queue");
+  };
+  // After approving / rejecting / deleting: next article in the queue, or reload this page
+  const done = (msg) => {
+    toast(msg);
+    if (!review) return pageArticle(a.id);
+    const i = ids.indexOf(a.id), rest = ids.filter((x) => x !== a.id);
+    const next = i >= 0 ? rest[i] ?? rest[i - 1] : rest[0];
+    if (!next) toast("Review queue is empty 🎉");
+    go(next);
+  };
+  const update = async (change) => {
+    const { error } = await sb.from("articles").update(change).eq("id", a.id);
+    if (error) { toast(error.message, "error"); return false; }
+    return true;
+  };
+
+  bar.addEventListener("click", async (e) => {
+    const chip = e.target.closest("[data-reason]");
+    if (chip) { panels.reject.note.value = chip.dataset.reason; panels.reject.note.focus(); return; }
+    const b = e.target.closest("[data-ab]");
+    if (!b) return;
+    const act = b.dataset.ab;
+    if (act === "prev" || act === "next") return step(act === "next" ? 1 : -1);
+    if (act === "close") return open(null);
+    if (act === "reject" || act === "edit") return open(act);
+    b.disabled = true;
+    if (act === "approve" && (await update({ status: "approved", review_note: null }))) return done("Published");
+    if (act === "unpublish" && confirm("Unpublish this article? It moves to \"Rejected / unpublished\" and can be published again later.")
+      && (await update({ status: "rejected", review_note: "Unpublished by the editors" }))) return done("Unpublished");
+    if (act === "feature" && (await update({ featured: !a.featured }))) { toast(a.featured ? "Removed from featured" : "Featured on the home page"); return pageArticle(a.id); }
+    if (act === "delete" && (await deleteArticle(a.id))) {
+      if (review) { const rest = ids.filter((x) => x !== a.id), i = ids.indexOf(a.id); return go(i >= 0 ? rest[i] ?? rest[i - 1] : rest[0]); }
+      location.hash = "#/admin/articles";
+      return;
+    }
+    b.disabled = false;
+  });
+
+  panels.reject.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const note = panels.reject.note.value.trim();
+    if (note && (await update({ status: "rejected", review_note: note }))) done("Rejected");
+  });
+
+  ef.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = new FormData(ef);
+    const change = {
+      title: f.get("title").trim(),
+      summary: f.get("summary").trim() || null,
+      category: f.get("category"),
+      specialization: f.get("specialization") || null,
+    };
+    const imgs = (a.media || []).filter(isImage), pick = imgs[Number(f.get("cover") || 0)];
+    if (pick && pick !== imgs[0]) change.media = [pick, ...(a.media || []).filter((m) => m !== pick)];
+    if (await update(change)) { toast("Saved"); pageArticle(a.id); }
+  });
+
+  if (review) pageKeys = (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.target.closest?.("input, textarea, select, [contenteditable]")) return;
+    if (e.key === "ArrowRight") step(1);
+    if (e.key === "ArrowLeft") step(-1);
+  };
+
+  // Likes, dislikes and comments
+  const [st, cm] = await Promise.all([
+    sb.from("article_stats").select("likes,dislikes").eq("article_id", a.id).maybeSingle(),
+    sb.from("comments").select("id", { count: "exact", head: true }).eq("article_id", a.id),
+  ]);
+  const stats = document.getElementById("ab-stats");
+  if (stats) stats.textContent = [
+    !st.error && `👍 ${st.data?.likes || 0}  👎 ${st.data?.dislikes || 0}`,
+    cm.count != null && `💬 ${cm.count}`,
+    a.updated_at && `edited ${fmtDate(a.updated_at)}`,
+  ].filter(Boolean).join("  ·  ");
 }
 
 async function loadRelated(a) {
@@ -2239,9 +2412,10 @@ async function pageAdminDashboard() {
 async function pageAdminReview() {
   if (!adminGate()) return;
   view(`<div class="admin-head"><h1>Review queue</h1></div>
-    <p class="muted">New and edited articles wait here. Approve to publish, or reject with a reason the author will see.</p>
+    <p class="muted">New and edited articles wait here. Approve to publish, or reject with a reason the author will see.
+      Tip: <b>Review one by one</b> opens each article with <kbd>←</kbd> <kbd>→</kbd> keys and "Approve &amp; next".</p>
     <div id="admin-body"><p class="muted">Loading…</p></div>`);
-  await adminArticleList(document.getElementById("admin-body"), { status: "pending", limit: 200 }, pageAdminReview);
+  await adminArticleList(document.getElementById("admin-body"), { status: "pending", limit: 300, bulk: true, search: false, queue: true }, pageAdminReview);
 }
 
 async function pageAdminArticles() {
@@ -2264,29 +2438,62 @@ async function pageAdminArticles() {
   await adminArticleList(document.getElementById("admin-body"), { status, src, q, limit: 300, bulk: true }, pageAdminArticles);
 }
 
-async function adminArticleList(box, { status, src = "", q = "", limit, bulk = false }, reload) {
-  let query = sb
+// Ask for a rejection reason (bulk actions). null = cancelled.
+const REJECT_REASONS = [
+  "Not related to civil or mechanical engineering",
+  "Too short or not enough engineering detail",
+  "Duplicate of an article already on the site",
+  "Promotional / advertising content",
+  "Copied from another source without permission",
+];
+function askReason(n) {
+  return prompt(`Reason for rejecting ${n} article${n > 1 ? "s" : ""} (authors will see it):`, REJECT_REASONS[0]);
+}
+
+// Remove articles and their uploaded files. rows: [{media, body, is_bot}]
+async function removeArticleFiles(rows) {
+  const paths = (rows || []).flatMap((r) => (r.is_bot ? (r.media || []).map((m) => m.path).filter(Boolean) : articleFilePaths(r)));
+  for (let i = 0; i < paths.length; i += 100) await sb.storage.from("media").remove(paths.slice(i, i + 100));
+}
+
+async function adminArticleList(box, { status, src = "", q = "", limit, bulk = false, search = true, queue = false }, reload) {
+  const cq = cleanQ(q);
+  // The same filters for the list and for the "… all" buttons
+  const scope = (query) => {
+    query = query.eq("status", status);
+    if (src === "members") query = query.eq("is_bot", false);
+    if (src === "collected") query = query.eq("is_bot", true);
+    if (cq) query = query.or(`title.ilike.%${cq}%,summary.ilike.%${cq}%,specialization.ilike.%${cq}%`);
+    return query;
+  };
+  const { data, count, error } = await scope(sb
     .from("articles")
-    .select("id,title,category,specialization,status,is_bot,source_url,created_at,author:profiles!articles_author_id_fkey(full_name,college,college_verified)", { count: "exact" })
-    .eq("status", status)
+    .select("id,title,category,specialization,status,is_bot,source_url,created_at,author:profiles!articles_author_id_fkey(full_name,college,college_verified)", { count: "exact" }))
     .order("created_at", { ascending: status === "pending" })
     .limit(limit);
-  if (src === "members") query = query.eq("is_bot", false);
-  if (src === "collected") query = query.eq("is_bot", true);
-  const cq = cleanQ(q);
-  if (cq) query = query.or(`title.ilike.%${cq}%,summary.ilike.%${cq}%,specialization.ilike.%${cq}%`);
-  const { data, count, error } = await query;
   if (error) throw error;
+  const total = count ?? data.length;
+  const plural = (n) => `${n} article${n === 1 ? "" : "s"}`;
+  const offWord = status === "approved" ? "Unpublish" : "Reject";
 
   const bar = bulk ? `<div class="bulkbar">
-      <form class="search-inline" id="admin-search"><input name="q" type="search" value="${esc(q)}" placeholder="Search title, summary or specialization…"></form>
+      ${search ? `<form class="search-inline" id="admin-search"><input name="q" type="search" value="${esc(q)}" placeholder="Search title, summary or specialization…"></form>` : ""}
+      ${queue && data.length ? `<a class="btn small" href="#/article/${data[0].id}?review=1">Review one by one →</a>` : ""}
       <label class="small"><input type="checkbox" id="sel-all"> Select all</label>
-      ${status !== "approved" ? `<button class="btn small" id="ok-selected" disabled>Approve selected</button>` : ""}
-      <button class="btn danger small" id="del-selected" disabled>Delete selected</button>
-      <span class="muted small">${count ?? data.length} article${count === 1 ? "" : "s"}${count > data.length ? ` (showing ${data.length})` : ""}</span>
+      <span class="bulk-sel">
+        ${status !== "approved" ? `<button class="btn small" data-bulk="approve" disabled>Approve</button>` : ""}
+        ${status !== "rejected" ? `<button class="btn ghost small" data-bulk="reject" disabled>${offWord}</button>` : ""}
+        <button class="btn danger small" data-bulk="delete" disabled>Delete</button>
+      </span>
+      <span class="muted small">${plural(total)}${total > data.length ? ` (showing ${data.length})` : ""}</span>
+      ${total ? `<span class="bulk-all">
+        ${status === "pending" ? `<button class="btn ghost small" data-all="approve">Approve all</button>` : ""}
+        ${status !== "rejected" ? `<button class="btn ghost small" data-all="reject">${offWord} all</button>` : ""}
+        <button class="btn danger small" data-all="delete">Delete all ${total}</button>
+      </span>` : ""}
     </div>` : "";
   if (!data.length) {
-    box.innerHTML = bar + `<div class="empty small"><p>Nothing here${q ? " for this search" : ""}.</p></div>`;
+    box.innerHTML = bar + `<div class="empty small"><p>${queue ? "🎉 Nothing waiting for review." : `Nothing here${q ? " for this search" : ""}.`}</p></div>`;
   } else {
     box.innerHTML = bar + `<div class="table">${data
       .map((a) => {
@@ -2294,7 +2501,7 @@ async function adminArticleList(box, { status, src = "", q = "", limit, bulk = f
         return `<div class="tr">
         ${bulk ? `<input type="checkbox" class="sel" value="${a.id}" aria-label="Select">` : ""}
         <div class="grow">
-          <a href="#/article/${a.id}"><b>${esc(a.title)}</b></a>
+          <a href="#/article/${a.id}${queue ? "?review=1" : ""}"><b>${esc(a.title)}</b></a>
           <div class="muted small"><span class="kindtag ${s.kind}">${s.label}</span> ${catLabel(a.category)}${a.specialization ? ` · ${esc(a.specialization)}` : ""}
             · ${esc(s.name)}${a.author?.college_verified ? " ✓" : ""} · ${fmtDate(a.created_at)}</div>
         </div>
@@ -2313,44 +2520,54 @@ async function adminArticleList(box, { status, src = "", q = "", limit, bulk = f
     if (ok) reload();
   });
   if (!bulk) return;
-  document.getElementById("admin-search").addEventListener("submit", (e) => {
+  document.getElementById("admin-search")?.addEventListener("submit", (e) => {
     e.preventDefault();
     const nq = new FormData(e.target).get("q").trim();
     location.hash = "#/admin/articles?" + new URLSearchParams(Object.entries({ status, src, q: nq }).filter(([, v]) => v));
   });
-  const delBtn = document.getElementById("del-selected");
   const sels = () => [...box.querySelectorAll(".sel:checked")].map((c) => c.value);
-  const okBtn = document.getElementById("ok-selected");
+  const selBtns = [...box.querySelectorAll("[data-bulk]")];
   const refresh = () => {
     const n = sels().length;
-    delBtn.disabled = !n; delBtn.textContent = n ? `Delete selected (${n})` : "Delete selected";
-    if (okBtn) { okBtn.disabled = !n; okBtn.textContent = n ? `Approve selected (${n})` : "Approve selected"; }
+    for (const b of selBtns) {
+      b.disabled = !n;
+      b.textContent = `${{ approve: "Approve", reject: offWord, delete: "Delete" }[b.dataset.bulk]}${n ? ` selected (${n})` : " selected"}`;
+    }
   };
-  okBtn?.addEventListener("click", async () => {
-    const ids = sels();
-    if (!ids.length || !confirm(`Publish ${ids.length} article${ids.length > 1 ? "s" : ""}?`)) return;
-    okBtn.disabled = true;
-    const { error: err } = await sb.from("articles").update({ status: "approved", review_note: null }).in("id", ids);
-    if (err) { toast(err.message, "error"); okBtn.disabled = false; return; }
-    toast(`Published ${ids.length} article${ids.length > 1 ? "s" : ""}`);
-    reload();
-  });
+  refresh();
   box.addEventListener("change", (e) => {
     if (e.target.id === "sel-all") box.querySelectorAll(".sel").forEach((c) => (c.checked = e.target.checked));
     refresh();
   });
-  delBtn.addEventListener("click", async () => {
-    const ids = sels();
-    if (!ids.length || !confirm(`Delete ${ids.length} article${ids.length > 1 ? "s" : ""} permanently?`)) return;
-    delBtn.disabled = true;
-    const { data: rows } = await sb.from("articles").select("media,body,is_bot").in("id", ids);
-    const { error: err } = await sb.from("articles").delete().in("id", ids);
-    if (err) { toast(err.message, "error"); delBtn.disabled = false; return; }
-    const paths = (rows || []).flatMap((r) => (r.is_bot ? (r.media || []).map((m) => m.path).filter(Boolean) : articleFilePaths(r)));
-    if (paths.length) await sb.storage.from("media").remove(paths);
-    toast(`Deleted ${ids.length} article${ids.length > 1 ? "s" : ""}`);
+
+  // act on a list of ids, or on everything matching the current filters (ids = null)
+  const run = async (what, ids, btn) => {
+    const n = ids ? ids.length : total;
+    if (!n) return;
+    let note = null;
+    if (what === "approve" && !confirm(`Publish ${plural(n)}?`)) return;
+    if (what === "reject" && (note = status === "approved" ? (confirm(`Unpublish ${plural(n)}? They move to "Rejected / unpublished".`) ? "Unpublished by the editors" : null) : askReason(n)) === null) return;
+    if (what === "delete") {
+      if (ids && !confirm(`Delete ${plural(n)} permanently? This can't be undone.`)) return;
+      if (!ids && (prompt(`Delete ALL ${plural(n)} in this list permanently? This can't be undone.\n\nType DELETE to confirm:`) || "").trim().toUpperCase() !== "DELETE") return;
+    }
+    btn.disabled = true;
+    const target = (query) => (ids ? query.in("id", ids) : scope(query));
+    let err;
+    if (what === "delete") {
+      const { data: rows } = await target(sb.from("articles").select("media,body,is_bot")).limit(5000);
+      ({ error: err } = await target(sb.from("articles").delete()));
+      if (!err) await removeArticleFiles(rows);
+    } else {
+      const change = what === "approve" ? { status: "approved", review_note: null } : { status: "rejected", review_note: note };
+      ({ error: err } = await target(sb.from("articles").update(change)));
+    }
+    if (err) { toast(err.message, "error"); btn.disabled = false; return; }
+    toast(`${{ approve: "Published", reject: status === "approved" ? "Unpublished" : "Rejected", delete: "Deleted" }[what]} ${plural(n)}`);
     reload();
-  });
+  };
+  for (const b of selBtns) b.addEventListener("click", () => run(b.dataset.bulk, sels(), b));
+  box.querySelectorAll("[data-all]").forEach((b) => b.addEventListener("click", () => run(b.dataset.all, null, b)));
 }
 
 async function pageAdminComments() {
@@ -3033,7 +3250,11 @@ const routes = [
   [/^\/admin\/users$/, pageAdminUsers],
 ];
 
+let pageKeys = null; // keyboard shortcuts of the current page (review mode)
+document.addEventListener("keydown", (e) => pageKeys?.(e));
+
 async function router() {
+  pageKeys = null;
   const path = location.hash.replace(/^#/, "").split("?")[0];
   document.title = DEFAULT_TITLE;
   renderNav();

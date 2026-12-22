@@ -8,7 +8,7 @@
  * Any other OpenAI-compatible service works too: set AI_API_URL (…/chat/completions) and AI_API_KEY.
  * (GitHub Models, used before, was retired by GitHub on 2026-07-30.)
  *
- * aiReview(items) → Map(index → { keep, category, specialization, reason }) or null when the
+ * aiReview(items) → Map(index → { keep, category, specialization, score 1-10, reason }) or null when the
  * check is unavailable (not set up, rate limit, outage). Callers must handle null.
  *
  * Environment: AI_MODEL to pick another model, AI_CHECK=off to skip.
@@ -44,13 +44,20 @@ REJECT items whose main subject is:
 - medicine, biology, biotech, pharma, health, chemistry or physics with no engineering application,
 - business, finance, stock prices, law, lawsuits, patents news about non-engineering fields, politics, war,
 - social science, sports, urban sociology, tourism, design/typeface/UX research,
-- anything where a civil or mechanical word only appears by accident (e.g. "beam" in gene editing, "transit" for data).
+- anything where a civil or mechanical word only appears by accident (e.g. "beam" in gene editing, "transit" for data),
+- corrections/errata notices, event or webinar announcements, awards, job news, funding or business deals.
 If unsure, reject.
+
+Give every kept item a "score" from 1 to 10: how much real engineering knowledge it gives a student or practising engineer.
+- 9-10: new research results with methods and numbers, or a new technology explained in depth
+- 7-8: solid research or lab news with clear technical content
+- 4-6: short or general engineering news with little technical detail
+- 1-3: thin, promotional or mostly non-technical
 
 For kept items, choose "category" ("civil" or "mechanical") and the best "specialization" from this list, or null if none fits:
 ${JSON.stringify(specs)}
 
-Answer with JSON only: {"results":[{"n":<number>,"keep":true|false,"category":"civil"|"mechanical"|null,"specialization":<string or null>,"reason":"<max 12 words>"}]}
+Answer with JSON only: {"results":[{"n":<number>,"keep":true|false,"category":"civil"|"mechanical"|null,"specialization":<string or null>,"score":<1-10>,"reason":"<max 12 words>"}]}
 Include every item exactly once.`;
 
 async function callModel(messages, p) {
@@ -118,7 +125,8 @@ export async function aiReview(items, specs) {
       if (!(n >= i && n < i + part.length)) continue;
       const category = x.category === "civil" || x.category === "mechanical" ? x.category : null;
       const spec = valid.has(x.specialization) && specs[category]?.includes(x.specialization) ? x.specialization : null;
-      out.set(n, { keep: !!x.keep && !!category, category, specialization: spec, reason: String(x.reason || "").slice(0, 120) });
+      const score = Math.max(0, Math.min(10, Number(x.score) || 0));
+      out.set(n, { keep: !!x.keep && !!category, category, specialization: spec, score, reason: String(x.reason || "").slice(0, 120) });
     }
     if (i + BATCH < items.length) await new Promise((res) => setTimeout(res, 4500)); // stay under 15 requests a minute
   }
