@@ -1,7 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://coreengineerslab.com/</loc><lastmod>2026-12-22</lastmod></url>
-  <url><loc>https://coreengineerslab.com/a/</loc><lastmod>2026-12-22</lastmod></url>
+  <url><loc>https://coreengineerslab.com/</loc><lastmod>2026-12-23</lastmod></url>
+  <url><loc>https://coreengineerslab.com/a/</loc><lastmod>2026-12-23</lastmod></url>
+  <url><loc>https://coreengineerslab.com/a/387-coupled-ionic-electronic-finite-element-modeling-of-piezoresistivity</loc><lastmod>2026-12-23</lastmod></url>
+  <url><loc>https://coreengineerslab.com/a/389-neural-sliding-mode-pid-anti-swing-control-for-an-underactuated-3-d</loc><lastmod>2026-12-23</lastmod></url>
+  <url><loc>https://coreengineerslab.com/a/390-a-modular-perception-based-control-framework-for-a-fully-autonomous</loc><lastmod>2026-12-23</lastmod></url>
+  <url><loc>https://coreengineerslab.com/a/392-review-of-failure-mechanisms-monitoring-and-life-prediction-of-sliding</loc><lastmod>2026-12-23</lastmod></url>
+  <url><loc>https://coreengineerslab.com/a/393-micro-indentation-informed-mesoscale-finite-element-modeling-of-local</loc><lastmod>2026-12-23</lastmod></url>
+  <url><loc>https://coreengineerslab.com/a/395-pcm-enhanced-domestic-hot-water-storage-enthalpy-modelling-effective</loc><lastmod>2026-12-23</lastmod></url>
   <url><loc>https://coreengineerslab.com/a/376-seismic-fragility-of-reinforced-concrete-bridge-piers-after</loc><lastmod>2026-12-22</lastmod></url>
   <url><loc>https://coreengineerslab.com/a/377-sonreb-guided-residual-learning-under-study-level-validation</loc><lastmod>2026-12-22</lastmod></url>
   <url><loc>https://coreengineerslab.com/a/378-load-bearing-capacity-of-foundations-of-transmission-line-supports</loc><lastmod>2026-12-22</lastmod></url>
@@ -12,14 +18,15 @@
   <url><loc>https://coreengineerslab.com/a/383-design-and-experimental-testing-of-a-3d-printed-counterflow-heat</loc><lastmod>2026-12-22</lastmod></url>
   <url><loc>https://coreengineerslab.com/a/384-wire-arc-additive-manufacturing-of-a-high-sc-zr-al-li-alloy</loc><lastmod>2026-12-22</lastmod></url>
   <url><loc>https://coreengineerslab.com/a/385-beyond-peak-load-agreement-effects-of-element-formulation-and-tension</loc><lastmod>2026-12-22</lastmod></url>
-  <url><loc>https://coreengineerslab.com/topics/civil-engineering</loc><lastmod>2026-12-22</lastmod></url>
+  <url><loc>https://coreengineerslab.com/topics/civil-engineering</loc><lastmod>2026-12-23</lastmod></url>
   <url><loc>https://coreengineerslab.com/topics/structural-engineering</loc><lastmod>2026-12-22</lastmod></url>
   <url><loc>https://coreengineerslab.com/topics/geotechnical-engineering</loc><lastmod>2026-12-22</lastmod></url>
-  <url><loc>https://coreengineerslab.com/topics/concrete-and-building-materials</loc><lastmod>2026-12-22</lastmod></url>
+  <url><loc>https://coreengineerslab.com/topics/concrete-and-building-materials</loc><lastmod>2026-12-23</lastmod></url>
   <url><loc>https://coreengineerslab.com/topics/earthquake-engineering</loc><lastmod>2026-12-22</lastmod></url>
-  <url><loc>https://coreengineerslab.com/topics/mechanical-engineering</loc><lastmod>2026-12-22</lastmod></url>
-  <url><loc>https://coreengineerslab.com/topics/thermal-engineering</loc><lastmod>2026-12-22</lastmod></url>
+  <url><loc>https://coreengineerslab.com/topics/mechanical-engineering</loc><lastmod>2026-12-23</lastmod></url>
+  <url><loc>https://coreengineerslab.com/topics/thermal-engineering</loc><lastmod>2026-12-23</lastmod></url>
   <url><loc>https://coreengineerslab.com/topics/design-engineering</loc><lastmod>2026-12-22</lastmod></url>
-  <url><loc>https://coreengineerslab.com/topics/fluid-mechanics-and-hydraulics</loc><lastmod>2026-12-22</lastmod></url>
-  <url><loc>https://coreengineerslab.com/topics/materials-and-metallurgy</loc><lastmod>2026-12-22</lastmod></url>
+  <url><loc>https://coreengineerslab.com/topics/mechatronics-and-robotics</loc><lastmod>2026-12-23</lastmod></url>
+  <url><loc>https://coreengineerslab.com/topics/fluid-mechanics-and-hydraulics</loc><lastmod>2026-12-23</lastmod></url>
+  <url><loc>https://coreengineerslab.com/topics/materials-and-metallurgy</loc><lastmod>2026-12-23</lastmod></url>
 </urlset>
