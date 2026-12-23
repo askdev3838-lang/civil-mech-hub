@@ -122,7 +122,7 @@ function captcha(form) {
     if (!box.isConnected) return;
     id = window.turnstile.render(box, {
       sitekey: CONFIG.TURNSTILE_SITE_KEY,
-      theme: "light",
+      theme: document.documentElement.dataset.theme === "dark" ? "dark" : "light",
       callback: (t) => (tok = t),
       "expired-callback": () => (tok = null),
       "error-callback": () => { tok = null; },
@@ -184,9 +184,10 @@ function renderNav() {
 
   const pen = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path fill="currentColor" d="M14 4a.5.5 0 0 0 0-1zm7 6a.5.5 0 0 0-1 0zm-7-7H4v1h10zM3 4v16h1V4zm1 17h16v-1H4zm17-1V10h-1v10zm-1 1a1 1 0 0 0 1-1h-1zM3 20a1 1 0 0 0 1 1v-1zM4 3a1 1 0 0 0-1 1h1z"/><path stroke="currentColor" d="m17.5 4.5-8.458 8.458a.25.25 0 0 0-.06.098l-.824 2.47a.25.25 0 0 0 .316.316l2.47-.823a.25.25 0 0 0 .098-.06L19.5 6.5m-2-2 2.323-2.323a.25.25 0 0 1 .354 0l1.646 1.646a.25.25 0 0 1 0 .354L19.5 6.5m-2-2 2 2"/></svg>`;
   const savedLink = `<a href="#/saved" class="nav-saved" title="Saved articles" aria-label="Saved articles"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 3.5h12v17l-6-4.5-6 4.5z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg><span class="hide-sm">Saved</span></a>`;
+  const themeBtn = `<button type="button" class="theme-btn hide-sm" data-theme-toggle title="Light or dark mode" aria-label="Switch between light and dark mode"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></button>`;
   if (!state.session) {
     loadNotes(); // signed out: clears the previous member's list
-    nav.innerHTML = `${savedLink}<a href="#/register" class="write hide-sm">${pen} Write</a><a href="#/login">Sign in</a><a class="btn small" href="#/register">Get started</a>`;
+    nav.innerHTML = `${themeBtn}${savedLink}<a href="#/register" class="write hide-sm">${pen} Write</a><a href="#/login">Sign in</a><a class="btn small" href="#/register">Get started</a>`;
     return;
   }
   const here = location.hash.replace(/^#/, "").split("?")[0] || "/";
@@ -199,6 +200,7 @@ function renderNav() {
     : `${a("/write", `${pen} Write`, "write")}${a("/mine", "My articles", "hide-sm")}${savedLink}
        ${isAdmin() ? `<a href="#/admin" class="btn small brand">Admin panel</a>` : ""}
        <button class="linkish hide-sm" id="logout" type="button">Sign out</button>
+       ${themeBtn}
        <button type="button" class="bell" id="bell" aria-haspopup="true" aria-expanded="false" title="Notifications" hidden><svg width="21" height="21" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 21h4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="bell-n" hidden></span></button>
        <a href="#/u/${state.me?.id || ""}" class="nav-avatar" title="Your profile: ${esc(state.me?.full_name || "")}">${avatarHtml(state.me, state.me?.full_name)}</a>`;
   loadNotes();
@@ -1216,7 +1218,7 @@ async function pageArticle(id) {
           <button class="btn small ghost" id="t-orig" type="button" hidden>Show original</button>
           <span id="t-status" class="small"></span>
           <span class="grow"></span>
-          <span class="ts" role="group" aria-label="Text size"><button type="button" id="ts-down" aria-label="Smaller text" title="Smaller text">A−</button><button type="button" id="ts-up" aria-label="Larger text" title="Larger text">A+</button></span>
+          <span class="ts" role="group" aria-label="Text size"><button type="button" id="ts-down" aria-label="Smaller text" title="Smaller text">A−</button><button type="button" id="ts-up" aria-label="Larger text" title="Larger text">A+</button><button type="button" data-theme-toggle title="Light or dark mode" aria-label="Switch between light and dark mode"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></button></span>
         </div>
         <button type="button" class="resume" id="resume" hidden></button>
         <details class="toc-top" id="toc-top" hidden><summary>In this article</summary><div class="toc-in"></div></details>

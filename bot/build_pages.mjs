@@ -242,6 +242,7 @@ function shell({ title, description, canonical, body, jsonld, ogType = "website"
   <meta name="referrer" content="strict-origin-when-cross-origin">
   ${FONTS}
   <link rel="icon" href="${prefix}favicon.svg" type="image/svg+xml">
+  <script src="${prefix}theme.js"></script>
   <link rel="stylesheet" href="${prefix}styles.css">
   ${jsonld ? `<script type="application/ld+json">${JSON.stringify(jsonld).replace(/</g, "\\u003c")}</script>` : ""}
 </head>
@@ -261,7 +262,7 @@ ${body}
   </main>
   <footer class="site-footer">
     <div class="wrap">${esc(SITE_NAME)} · Civil &amp; mechanical engineering research, R&amp;D and ideas ·
-      <a href="${prefix}a/">All articles</a> · <a href="${prefix}#/terms">Terms</a> · <a href="${prefix}#/terms?s=privacy">Privacy</a></div>
+      <a href="${prefix}a/">All articles</a> · <a href="${prefix}#/terms">Terms</a> · <a href="${prefix}#/terms?s=privacy">Privacy</a> · <button type="button" class="theme-link" data-theme-toggle><span class="when-light">Dark mode</span><span class="when-dark">Light mode</span></button></div>
   </footer>
 </body>
 </html>
