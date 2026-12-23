@@ -905,7 +905,7 @@ async function openBell() {
     const href = n.kind === "follower" ? `#/u/${n.actor_id}` : `#/article/${n.article_id}${/comment|thread/.test(n.kind) ? "?c=1" : ""}`;
     return `<li class="${n.read_at ? "" : "new"}"><a href="${href}">${n.actor_id ? avatarHtml(p, p?.full_name || "Member", "sm") : `<span class="avatar sm">${n.kind === "approved" ? "✓" : "!"}</span>`}
       <span dir="auto">${NOTE_TEXT[n.kind]({ who: esc(p?.full_name || "A member"), title: esc(title.get(n.article_id)) })}<small>${timeAgo(n.created_at)}</small></span></a></li>`;
-  }).join("")}</ul>` : `<p class="muted small bell-empty">Nothing yet. You'll hear here when an article is reviewed, someone comments or follows you, or an author you follow publishes.</p>`}`;
+  }).join("")}</ul>` : `<p class="muted small bell-empty">Nothing yet. You'll hear here when an article is reviewed, someone comments or follows you, or an author you follow publishes.</p>`}<a class="bell-foot small" href="#/profile?s=account">E-mail settings</a>`;
   const unread = list.filter((n) => !n.read_at).map((n) => n.id);
   if (unread.length) {
     const now = new Date().toISOString();
@@ -3892,6 +3892,40 @@ async function pageProfile(id) {
   wireFollow(app);
 }
 
+// Weekly e-mail switch: off unless the member turns it on. Hidden until database update 011 is run.
+async function wireWeekly() {
+  const { data, error } = await sb.from("email_prefs").select("weekly").maybeSingle();
+  const box = document.getElementById("weekly");
+  if (error || !box) return;
+  box.checked = !!data?.weekly;
+  document.getElementById("weekly-opt").hidden = false;
+  for (const ev of ["input", "change"]) box.closest("label").addEventListener(ev, (e) => e.stopPropagation()); // not part of "Save profile"
+  box.addEventListener("change", async () => {
+    const on = box.checked;
+    box.disabled = true;
+    const { error: err } = await sb.rpc("set_weekly_email", { turn_on: on });
+    box.disabled = false;
+    if (err) { box.checked = !on; return toast(err.message, "error"); }
+    toast(on ? "Weekly e-mail is on. The next one comes on Monday." : "Weekly e-mail is off.");
+  });
+}
+
+// From the link in the weekly e-mail; works without signing in. Needs a click, because
+// some mail programs open every link by themselves to check it.
+function pageUnsubscribe() {
+  const token = qs().get("t") || "";
+  const card = (title, text, btn = "") => view(`<div class="done-box"><h2>${title}</h2><p>${text}</p>${btn}<p class="small"><a href="#/">Go to the home page</a></p></div>`);
+  if (!/^[0-9a-f-]{36}$/i.test(token)) return card("This link is incomplete", `Please use the link from the e-mail again, or switch the e-mail off in <a href="#/profile?s=account">your profile</a>.`);
+  card("Stop the weekly e-mail?", "You won't get the top 5 articles any more. Your account stays as it is.", `<p><button type="button" class="btn" id="unsub">Unsubscribe</button></p>`);
+  document.getElementById("unsub").addEventListener("click", async (e) => {
+    e.target.disabled = true;
+    const { data, error } = await sb.rpc("unsubscribe_weekly", { link_token: token });
+    if (error) { e.target.disabled = false; return toast(error.message, "error"); }
+    if (!data) return card("We don't know this link", `You can switch the e-mail off in <a href="#/profile?s=account">your profile</a>.`);
+    card("You're unsubscribed", `You won't get the weekly e-mail any more. Changed your mind? Switch it on again in <a href="#/profile?s=account">your profile</a>.`);
+  });
+}
+
 async function pageProfileEdit() {
   if (!state.session) return needLogin();
   await refreshMe();
@@ -3999,6 +4033,8 @@ async function pageProfileEdit() {
         <legend><span class="num">6</span> Account</legend>
         <p class="small">E-mail: <b>${esc(state.session.user.email)}</b> <span class="muted">(private, never shown on the site)</span></p>
         <p class="small"><a href="#/reset">Change your password</a></p>
+        <label class="weekly-opt" id="weekly-opt" hidden><input type="checkbox" id="weekly">
+          <span><b>Weekly e-mail</b><small class="muted">The top 5 articles of the week, on Monday mornings. Saved as soon as you tick it; unsubscribe any time.</small></span></label>
       </fieldset>
       <div class="pe-savebar"><span class="small muted" id="pe-dirty">No changes yet</span>
         <a class="btn ghost" href="#/u/${p.id}">Cancel</a><button class="btn" type="submit">Save profile</button></div>
@@ -4007,6 +4043,7 @@ async function pageProfileEdit() {
   </div>`);
 
   const form = document.getElementById("f");
+  wireWeekly();
   // Country and college lists (same source as sign-up)
   loadUniversities().then((unis) => {
     const sel = document.getElementById("country");
@@ -4381,6 +4418,7 @@ function pageTerms() {
         <tr><td>Full name</td><td>Shown on your articles and comments</td><td>Everyone</td></tr>
         <tr><td>College, country, stream, specialization, year of passing</td><td>To verify you are a genuine student or engineer, place your articles in the right section and show readers your background</td><td>Everyone (shown with your articles)</td></tr>
         <tr><td>E-mail address</td><td>To sign you in, confirm your account and reset your password. The editors also use it to check that it matches your college</td><td>Only you and the editors</td></tr>
+        <tr><td>Weekly e-mail setting</td><td>To send you the top articles of the week, only if you switch it on. Every e-mail has an unsubscribe link</td><td>Only you and the editors</td></tr>
         <tr><td>Password</td><td>To protect your account. It is stored encrypted; nobody, including the editors, can read it</td><td>Nobody</td></tr>
         <tr><td>Articles, comments and uploaded files</td><td>To publish them</td><td>Everyone once published; only you and the editors before that</td></tr>
         <tr><td>Date you accepted these terms</td><td>To keep a record of your agreement</td><td>Only the editors</td></tr>
@@ -4391,7 +4429,8 @@ function pageTerms() {
       <h3>Services we use</h3>
       <ul>
         <li><b>Supabase</b> stores accounts, articles and files.</li>
-        <li><b>GitHub Pages</b> hosts the website.</li>
+        <li><b>Cloudflare</b> hosts the website.</li>
+        <li><b>Resend</b> delivers our e-mails, so it receives your e-mail address and the text of the e-mail.</li>
         <li><b>Translation:</b> when you click Translate, the article text is translated by your browser or, if your browser can't, sent to the MyMemory
           translation service. Your personal details are not sent.</li>
         <li>The list of universities comes from the open Hipo university-domains list.</li>
@@ -4448,6 +4487,7 @@ const routes = [
   [/^\/mine$/, pageMine],
   [/^\/saved$/, pageSaved],
   [/^\/profile$/, pageProfileEdit],
+  [/^\/unsubscribe$/, pageUnsubscribe],
   [/^\/u\/([0-9a-f-]{36})$/, pageProfile],
   [/^\/admin$/, pageAdminDashboard],
   [/^\/admin\/review$/, pageAdminReview],

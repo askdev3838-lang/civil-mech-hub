@@ -1229,3 +1229,10 @@ body:has(.wz) .site-header { position: static; }  /* the write bar and toolbar t
   .wz-tools .wz-group { flex-shrink: 0; }
   .prose .fig-small, .prose .fig-medium { max-width: 100%; }
 }
+
+/* ---------- weekly e-mail switch ---------- */
+.form label.weekly-opt { display: flex; flex-direction: row; gap: 12px; align-items: flex-start; margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line-2); border-radius: 10px; cursor: pointer; }
+.form label.weekly-opt[hidden] { display: none; }
+.form label.weekly-opt input { width: 18px; height: 18px; margin: 3px 0 0; flex: none; accent-color: var(--brand-fill); }
+.weekly-opt small { display: block; margin-top: 2px; }
+.bell-foot { display: block; padding: 10px 16px; border-top: 1px solid var(--line); text-align: center; }

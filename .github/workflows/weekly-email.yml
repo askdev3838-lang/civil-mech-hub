@@ -1,0 +1,40 @@
+name: Weekly e-mail
+
+# Top 5 articles of last week, only to members who switched it on in their profile.
+# Monday 8:00 AM India time. Tuesday to Friday only continue with members who haven't had it yet
+# (at most 60 a day, to leave room for sign-up e-mails on the free Resend plan).
+on:
+  schedule:
+    - cron: "30 2 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "test = send only to admins who switched it on; dry = send nothing, only show the picks; send = the real thing"
+        type: choice
+        default: test
+        options: [test, dry, send]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly-email
+  cancel-in-progress: false
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Send the weekly e-mail
+        run: node bot/weekly_email.mjs
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          EMAIL_MODE: ${{ github.event.inputs.mode || 'send' }}
