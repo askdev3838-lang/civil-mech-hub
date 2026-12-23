@@ -1105,3 +1105,22 @@ dialog.ask textarea { font: 15px/1.6 ui-monospace, Consolas, monospace; }
   .save-btn.big { padding: 10px; }
   .save-btn.big span { display: none; }
 }
+
+/* notifications */
+.bell { position: relative; display: inline-flex; padding: 6px; margin: -6px; border: 0; border-radius: 50%; background: none; color: inherit; cursor: pointer; }
+.bell:hover { color: var(--brand); background: var(--brand-soft); }
+.bell-n { position: absolute; top: -2px; right: -3px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--brand); color: #fff; font: 700 .66rem/17px var(--sans); text-align: center; }
+.bell-pop { position: absolute; top: calc(100% + 8px); right: max(12px, calc((100vw - 1440px) / 2)); z-index: 60; width: min(380px, calc(100vw - 24px)); max-height: min(70vh, 540px); overflow-y: auto;
+  border: 1px solid var(--line-2); border-radius: 12px; background: var(--paper); color: var(--ink); box-shadow: 0 18px 40px rgba(43, 33, 24, .2); }
+.bell-pop h3 { margin: 0; padding: 14px 16px 10px; font-size: 1rem; }
+.bell-pop ul { list-style: none; margin: 0; padding: 0 6px 6px; }
+.bell-pop li a { display: flex; gap: 10px; padding: 10px; border-radius: 8px; font-size: .88rem; line-height: 1.45; color: var(--ink); }
+.bell-pop li a::after { display: none; }
+.bell-pop li a:hover { background: var(--soft); color: var(--ink); }
+.bell-pop li.new a { background: var(--brand-soft); }
+.bell-pop li + li { margin-top: 2px; }
+.bell-pop .avatar { flex-shrink: 0; }
+.bell-pop small { display: block; color: var(--muted); }
+.bell-empty { margin: 0; padding: 0 16px 16px; }
+@media (max-width: 640px) { .nav { gap: 14px; } }
+@media (max-width: 420px) { .nav .write { font-size: 0; gap: 0; } }

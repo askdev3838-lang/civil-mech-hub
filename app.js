@@ -185,6 +185,7 @@ function renderNav() {
   const pen = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path fill="currentColor" d="M14 4a.5.5 0 0 0 0-1zm7 6a.5.5 0 0 0-1 0zm-7-7H4v1h10zM3 4v16h1V4zm1 17h16v-1H4zm17-1V10h-1v10zm-1 1a1 1 0 0 0 1-1h-1zM3 20a1 1 0 0 0 1 1v-1zM4 3a1 1 0 0 0-1 1h1z"/><path stroke="currentColor" d="m17.5 4.5-8.458 8.458a.25.25 0 0 0-.06.098l-.824 2.47a.25.25 0 0 0 .316.316l2.47-.823a.25.25 0 0 0 .098-.06L19.5 6.5m-2-2 2.323-2.323a.25.25 0 0 1 .354 0l1.646 1.646a.25.25 0 0 1 0 .354L19.5 6.5m-2-2 2 2"/></svg>`;
   const savedLink = `<a href="#/saved" class="nav-saved" title="Saved articles" aria-label="Saved articles"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 3.5h12v17l-6-4.5-6 4.5z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg><span class="hide-sm">Saved</span></a>`;
   if (!state.session) {
+    loadNotes(); // signed out: clears the previous member's list
     nav.innerHTML = `${savedLink}<a href="#/register" class="write hide-sm">${pen} Write</a><a href="#/login">Sign in</a><a class="btn small" href="#/register">Get started</a>`;
     return;
   }
@@ -198,7 +199,9 @@ function renderNav() {
     : `${a("/write", `${pen} Write`, "write")}${a("/mine", "My articles", "hide-sm")}${savedLink}
        ${isAdmin() ? `<a href="#/admin" class="btn small brand">Admin panel</a>` : ""}
        <button class="linkish hide-sm" id="logout" type="button">Sign out</button>
+       <button type="button" class="bell" id="bell" aria-haspopup="true" aria-expanded="false" title="Notifications" hidden><svg width="21" height="21" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 21h4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="bell-n" hidden></span></button>
        <a href="#/u/${state.me?.id || ""}" class="nav-avatar" title="Your profile: ${esc(state.me?.full_name || "")}">${avatarHtml(state.me, state.me?.full_name)}</a>`;
+  loadNotes();
   document.getElementById("logout").onclick = async () => {
     await sb.auth.signOut();
     localStorage.removeItem("ce_read"); // reading history is private: don't leave it on a shared computer
@@ -707,6 +710,77 @@ async function pageSaved() {
   draw();
 }
 
+// ------------------------------------------------------------------ notifications (supabase/010_notifications.sql)
+let notes = null; // newest notifications of the signed-in member; null = signed out, or 010 isn't there
+let notesAt = 0;
+const NOTE_TEXT = {
+  approved: (n) => `Your article <b>${n.title}</b> is published`,
+  rejected: (n) => `Your article <b>${n.title}</b> was not published. See the reason and edit it`,
+  comment: (n) => `<b>${n.who}</b> commented on your article <b>${n.title}</b>`,
+  thread: (n) => `<b>${n.who}</b> also commented on <b>${n.title}</b>`,
+  follower: (n) => `<b>${n.who}</b> started following you`,
+  new_article: (n) => `<b>${n.who}</b> published <b>${n.title}</b>`,
+};
+async function loadNotes(force = false) {
+  const uid = state.session?.user?.id;
+  if (!uid) { notes = null; notesAt = 0; return paintBell(); }
+  if (!force && Date.now() - notesAt < 60000) return paintBell();
+  notesAt = Date.now();
+  const { data, error } = await sb.from("notifications").select("id,kind,actor_id,article_id,created_at,read_at")
+    .eq("user_id", uid).order("created_at", { ascending: false }).limit(30);
+  if (state.session?.user?.id !== uid) return;
+  if (!error) notes = data;
+  paintBell();
+}
+function paintBell() {
+  const b = document.getElementById("bell");
+  if (!b) return;
+  b.hidden = !notes;
+  const n = (notes || []).filter((x) => !x.read_at).length;
+  const dot = b.querySelector(".bell-n");
+  dot.hidden = !n;
+  dot.textContent = n > 9 ? "9+" : n;
+  b.setAttribute("aria-label", n ? `Notifications, ${n} new` : "Notifications");
+}
+const closeBell = () => { document.getElementById("bell-pop")?.remove(); document.getElementById("bell")?.setAttribute("aria-expanded", "false"); };
+async function openBell() {
+  const pop = document.createElement("div");
+  pop.id = "bell-pop";
+  pop.className = "bell-pop";
+  pop.innerHTML = `<h3>Notifications</h3><p class="muted small bell-empty">Loading…</p>`;
+  document.getElementById("bell").after(pop);
+  document.getElementById("bell").setAttribute("aria-expanded", "true");
+  await loadNotes(true);
+  const list = notes || [];
+  const ids = (k) => [...new Set(list.map((n) => n[k]).filter(Boolean))];
+  const [people, arts] = await Promise.all([
+    ids("actor_id").length ? sb.from("profiles").select("id,full_name,avatar_url").in("id", ids("actor_id")) : { data: [] },
+    ids("article_id").length ? sb.from("articles").select("id,title").in("id", ids("article_id")) : { data: [] },
+  ]);
+  if (!pop.isConnected) return;
+  const person = new Map((people.data || []).map((p) => [p.id, p])), title = new Map((arts.data || []).map((a) => [a.id, a.title]));
+  // Articles unpublished since then can't be opened, so leave those out
+  const shown = list.filter((n) => NOTE_TEXT[n.kind] && (!n.article_id || title.has(n.article_id)));
+  pop.innerHTML = `<h3>Notifications</h3>${shown.length ? `<ul>${shown.map((n) => {
+    const p = person.get(n.actor_id);
+    const href = n.kind === "follower" ? `#/u/${n.actor_id}` : `#/article/${n.article_id}${/comment|thread/.test(n.kind) ? "?c=1" : ""}`;
+    return `<li class="${n.read_at ? "" : "new"}"><a href="${href}">${n.actor_id ? avatarHtml(p, p?.full_name || "Member", "sm") : `<span class="avatar sm">${n.kind === "approved" ? "✓" : "!"}</span>`}
+      <span dir="auto">${NOTE_TEXT[n.kind]({ who: esc(p?.full_name || "A member"), title: esc(title.get(n.article_id)) })}<small>${timeAgo(n.created_at)}</small></span></a></li>`;
+  }).join("")}</ul>` : `<p class="muted small bell-empty">Nothing yet. You'll hear here when an article is reviewed, someone comments or follows you, or an author you follow publishes.</p>`}`;
+  const unread = list.filter((n) => !n.read_at).map((n) => n.id);
+  if (unread.length) {
+    const now = new Date().toISOString();
+    const { error } = await sb.from("notifications").update({ read_at: now }).in("id", unread);
+    if (!error) { list.forEach((n) => (n.read_at ||= now)); paintBell(); }
+  }
+}
+document.addEventListener("click", (e) => {
+  if (e.target.closest("#bell")) return document.getElementById("bell-pop") ? closeBell() : openBell();
+  if (!e.target.closest("#bell-pop") || e.target.closest("#bell-pop a")) closeBell();
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && document.getElementById("bell-pop")) { closeBell(); document.getElementById("bell")?.focus(); } });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) loadNotes(); });
+
 // ------------------------------------------------------------------ admin actions (shared)
 async function setStatus(id, status) {
   let note = null;
@@ -819,6 +893,7 @@ const KIND_INFO = {
   rnd: "R&D news: new discoveries and technology from university and government labs (MIT, ETH Zürich, NIST, ScienceDaily, Tech Xplore), summarised with a link to the full story.",
   patent: "Patents: newly granted patents and inventions in civil and mechanical engineering from around the world.",
   member: "Member articles: written by CoreEngineers members (students and engineers) and checked by our editors before publishing.",
+  foryou: "For you: your specialization, the topics you have been reading and the authors you follow.",
   following: "Following: new articles from the authors you follow. Follow someone from their profile or the end of their article.",
 };
 
@@ -872,7 +947,7 @@ async function pageHome() {
   const p = qs();
   const f = { cat: p.get("cat") || "", spec: p.get("spec") || "", kind: p.get("kind") || "", q: p.get("q") || "" };
   if (!SPECIALIZATIONS[f.cat]) { f.cat = ""; f.spec = ""; }
-  if (!["research", "rnd", "patent", "member", "following"].includes(f.kind) || (f.kind === "following" && !state.session)) f.kind = "";
+  if (!["research", "rnd", "patent", "member", "following", "foryou"].includes(f.kind) || (f.kind === "following" && !state.session) || (f.kind === "foryou" && !state.me)) f.kind = "";
   const page = Math.max(0, parseInt(p.get("page") || "0", 10) || 0);
   const link = (o) => {
     const n = new URLSearchParams();
@@ -907,7 +982,8 @@ async function pageHome() {
     <div class="home">
       <div class="feed">
         <div class="tabs">
-          ${tab("All", { cat: "", spec: "" }, !f.cat, "Civil and mechanical together")}
+          ${tab("All", { cat: "", spec: "", ...(f.kind === "foryou" ? { kind: "" } : {}) }, !f.cat && f.kind !== "foryou", "Civil and mechanical together")}
+          ${state.me ? tab("For you", { cat: "", spec: "", kind: f.kind === "foryou" ? "" : "foryou" }, f.kind === "foryou", KIND_INFO.foryou) : ""}
           ${tab("Civil", { cat: "civil", spec: "" }, f.cat === "civil", CAT_INFO.civil)}
           ${tab("Mechanical", { cat: "mechanical", spec: "" }, f.cat === "mechanical", CAT_INFO.mechanical)}
           <span class="sep"></span>
@@ -965,7 +1041,10 @@ async function pageHome() {
   const feed = !f.cat && !f.kind && !f.q && !isAdmin() ? await loadFeed() : null;
   const fromFeed = feed && ((page + 1) * PAGE_SIZE <= feed.items.length || feed.items.length === feed.total);
   const q = cleanQ(f.q);
-  const followIds = f.kind === "following" ? [...(await loadMyFollows())] : [];
+  const followIds = /^(following|foryou)$/.test(f.kind) ? [...(await loadMyFollows())] : [];
+  // Topics for "For you": the member's specialization, then what they opened lately on this device
+  const topics = [...new Set([state.me?.specialization, ...Object.values(store.get("ce_read", {})).sort((x, y) => y.at - x.at).map((r) => r.topic)])]
+    .filter((s) => Object.values(SPECIALIZATIONS).flat().includes(s)).slice(0, 4);
   // mode "fts": full-text search (finds word forms in the whole text); "like": plain matching, also for parts of words
   const build = (mode) => {
     let query = sb
@@ -978,6 +1057,11 @@ async function pageHome() {
     if (f.spec) query = query.eq("specialization", f.spec);
     if (f.kind === "member") query = query.eq("is_bot", false);
     if (f.kind === "following") query = query.in("author_id", followIds.length ? followIds : ["00000000-0000-0000-0000-000000000000"]);
+    if (f.kind === "foryou") {
+      const any = [topics.length && `specialization.in.(${topics.map((s) => `"${s}"`).join(",")})`, followIds.length && `author_id.in.(${followIds.slice(0, 200).join(",")})`].filter(Boolean);
+      query = any.length ? query.or(any.join(",")) : query.eq("category", streamCat(state.me.stream));
+      query = query.or(`author_id.is.null,author_id.neq.${state.me.id}`); // not your own
+    }
     if (f.kind === "research") query = query.eq("is_bot", true).or("source_url.ilike.%mdpi.com%,source_url.ilike.%nature.com%");
     if (f.kind === "patent") query = query.eq("is_bot", true).or("title.ilike.%patent%,source_url.ilike.%ipwatchdog%");
     if (f.kind === "rnd") query = query.eq("is_bot", true).not("source_url", "ilike", "%mdpi.com%").not("source_url", "ilike", "%nature.com%").not("title", "ilike", "%patent%");
@@ -1009,6 +1093,8 @@ async function pageHome() {
     ? data.map((a) => articleCard(a, words)).join("")
     : f.kind === "following" && !followIds.length
       ? `<div class="empty"><p>You're not following anyone yet.</p><p class="small">Open a member's profile, or scroll to the end of an article you liked, and click <b>+ Follow</b>. Their new articles will show up here.</p><a class="btn" href="${link({ kind: "member", page: "" })}">Browse member articles</a></div>`
+      : f.kind === "foryou"
+        ? `<div class="empty"><p>No articles in your topics yet.</p><p class="small">Set your specialization on your profile, or follow authors you like.</p><a class="btn" href="#/profile">Edit profile</a> <a class="btn ghost" href="#/">All articles</a></div>`
       : `<div class="empty"><p>Nothing found.</p><p class="small">Try another specialization or tab${f.q ? ", or a different search" : ""}.</p></div>`;
   if (!page && !f.cat && !f.kind && !f.q) loadFeatured(list);
   list.addEventListener("click", async (e) => {
@@ -1168,7 +1254,9 @@ async function pageArticle(id) {
     try { await navigator.clipboard.writeText(location.href); toast("Link copied"); } catch { toast("Couldn't copy, please copy the address bar", "error"); }
   });
   if (a.status === "approved") loadRelated(a);
-  if (a.status === "approved") loadComments(a.id);
+  if (a.status === "approved") loadComments(a.id).then(() => { // from a notification: go to the discussion
+    if (qs().get("c")) setTimeout(() => document.getElementById("comments")?.scrollIntoView(), 500);
+  });
   if (a.status === "approved") loadReactions(a);
   wireFollow(app);
   setupTranslate(a);
