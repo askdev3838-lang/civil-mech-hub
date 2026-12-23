@@ -63,6 +63,7 @@ function view(html) {
   window.scrollTo(0, 0);
 }
 
+let savedReady = Promise.resolve(); // resolves when the saved list is loaded
 let toastTimer;
 function toast(msg, kind = "") {
   const t = document.getElementById("toast");
@@ -166,6 +167,7 @@ async function refreshMe() {
     state.me = p;
   }
   renderNav();
+  savedReady = loadSaved().catch(() => {});
 }
 
 // Admin pages get their own header and navigation; everyone else sees the reader site.
@@ -181,8 +183,9 @@ function renderNav() {
   gs.placeholder = adminArea ? "Search all articles (admin)" : "Search";
 
   const pen = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path fill="currentColor" d="M14 4a.5.5 0 0 0 0-1zm7 6a.5.5 0 0 0-1 0zm-7-7H4v1h10zM3 4v16h1V4zm1 17h16v-1H4zm17-1V10h-1v10zm-1 1a1 1 0 0 0 1-1h-1zM3 20a1 1 0 0 0 1 1v-1zM4 3a1 1 0 0 0-1 1h1z"/><path stroke="currentColor" d="m17.5 4.5-8.458 8.458a.25.25 0 0 0-.06.098l-.824 2.47a.25.25 0 0 0 .316.316l2.47-.823a.25.25 0 0 0 .098-.06L19.5 6.5m-2-2 2.323-2.323a.25.25 0 0 1 .354 0l1.646 1.646a.25.25 0 0 1 0 .354L19.5 6.5m-2-2 2 2"/></svg>`;
+  const savedLink = `<a href="#/saved" class="nav-saved" title="Saved articles" aria-label="Saved articles"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 3.5h12v17l-6-4.5-6 4.5z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg><span class="hide-sm">Saved</span></a>`;
   if (!state.session) {
-    nav.innerHTML = `<a href="#/register" class="write hide-sm">${pen} Write</a><a href="#/login">Sign in</a><a class="btn small" href="#/register">Get started</a>`;
+    nav.innerHTML = `${savedLink}<a href="#/register" class="write hide-sm">${pen} Write</a><a href="#/login">Sign in</a><a class="btn small" href="#/register">Get started</a>`;
     return;
   }
   const here = location.hash.replace(/^#/, "").split("?")[0] || "/";
@@ -192,12 +195,13 @@ function renderNav() {
        ${a("/admin/comments", "Comments")}${a("/admin/users", "Users")}
        <a href="#/" class="btn small ghost">View site</a>
        <button class="linkish" id="logout" type="button">Sign out</button>`
-    : `${a("/write", `${pen} Write`, "write")}${a("/mine", "My articles", "hide-sm")}
+    : `${a("/write", `${pen} Write`, "write")}${a("/mine", "My articles", "hide-sm")}${savedLink}
        ${isAdmin() ? `<a href="#/admin" class="btn small brand">Admin panel</a>` : ""}
        <button class="linkish hide-sm" id="logout" type="button">Sign out</button>
        <a href="#/u/${state.me?.id || ""}" class="nav-avatar" title="Your profile: ${esc(state.me?.full_name || "")}">${avatarHtml(state.me, state.me?.full_name)}</a>`;
   document.getElementById("logout").onclick = async () => {
     await sb.auth.signOut();
+    localStorage.removeItem("ce_read"); // reading history is private: don't leave it on a shared computer
     await refreshMe();
     location.hash = "#/";
   };
@@ -388,6 +392,321 @@ function renderMedia(list) {
   return `<section class="media"><h3>${photosOnly ? "Photos &amp; figures" : "Media &amp; attachments"}</h3>${items}</section>`;
 }
 
+// ------------------------------------------------------------------ article components
+// Stored as plain Markdown, so older articles, search and the static pages keep working:
+//   > [!KEY] + quoted lines  → coloured box        ```formula … ```  → equation with its symbols explained
+//   a photo on its own line  → numbered figure     a YouTube link on its own line → video player
+// bot/build_pages.mjs draws the same boxes and formulas: keep the two in step.
+const CALLOUTS = {
+  KEY: ["Key takeaways", "The 2 to 4 points readers should remember"],
+  NOTE: ["Note", "Extra background or a definition"],
+  TIP: ["Tip", "Practical advice from experience"],
+  WARNING: ["Warning", "Safety, limits or common mistakes"],
+  EXAMPLE: ["Worked example", "A calculation or case, step by step"],
+};
+const CALLOUT_RE = /^\s*\[!(KEY|NOTE|TIP|WARNING|EXAMPLE)\]\s*/;
+
+// x^2, σ_y, M_{max}, {a}/{b}, sqrt(x) → superscripts, subscripts, fractions and symbols
+function formulaLine(s) {
+  return esc(s)
+    .replace(/&lt;=/g, "≤").replace(/&gt;=/g, "≥").replace(/\+\/-/g, "±").replace(/\s*\*\s*/g, " × ").replace(/\bsqrt\b/g, "√")
+    .replace(/\^\{([^{}]+)\}/g, "<sup>$1</sup>").replace(/_\{([^{}]+)\}/g, "<sub>$1</sub>")
+    .replace(/\^([-−]?\d+|\p{L})/gu, "<sup>$1</sup>").replace(/_([\p{L}\p{N}]+)/gu, "<sub>$1</sub>")
+    .replace(/\{([^{}]+)\}\s*\/\s*\{([^{}]+)\}/g, `<span class="frac"><span>$1</span><span>$2</span></span>`);
+}
+function formulaHtml(raw) {
+  const eq = [], where = [];
+  for (const l of String(raw || "").split("\n").map((x) => x.trim()).filter(Boolean)) {
+    const m = l.match(/^([^\s:=]{1,16})\s*:\s+(.+)$/);
+    if (m) where.push(`<dt>${formulaLine(m[1])}</dt><dd>${esc(m[2])}</dd>`);
+    else if (!/^where:?$/i.test(l)) eq.push(`<div class="fx-eq">${formulaLine(l)}</div>`);
+  }
+  return eq.join("") + (where.length ? `<dl class="fx-where">${where.join("")}</dl>` : "");
+}
+
+// Turns the Markdown conventions above into components. `edit` = inside the editor, where formulas and
+// videos are single blocks that open a small form when clicked.
+function dressArticle(root, edit = false) {
+  for (const q of root.querySelectorAll("blockquote")) {
+    const first = document.createTreeWalker(q, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.nodeValue.trim() ? 1 : 2) }).nextNode();
+    const m = first?.nodeValue.match(CALLOUT_RE);
+    if (!m) continue;
+    first.nodeValue = first.nodeValue.replace(CALLOUT_RE, "");
+    if (first.nextSibling?.nodeName === "BR" && !first.nodeValue) first.nextSibling.remove();
+    const p = first.parentNode;
+    if (p !== q && !p.textContent.trim() && !p.querySelector("img")) p.remove();
+    setCallout(q, m[1]);
+  }
+  for (const c of root.querySelectorAll("pre > code.language-formula")) {
+    const raw = c.textContent.trim();
+    const box = document.createElement("div");
+    box.className = "fx";
+    box.dir = "ltr";
+    box.innerHTML = formulaHtml(raw);
+    if (edit) { box.dataset.fx = raw; box.contentEditable = "false"; }
+    c.parentNode.replaceWith(box);
+  }
+  for (const p of root.querySelectorAll("p")) {
+    const only = p.children.length === 1 && [...p.childNodes].every((n) => n === p.children[0] || !n.nodeValue?.trim()) ? p.children[0] : null;
+    if (!only) continue;
+    const yt = only.tagName === "A" && youtubeId(only.href);
+    if (yt) p.replaceWith(videoBlock(yt, only.textContent, edit));
+    else if (only.tagName === "IMG" && !edit) {
+      const f = document.createElement("figure");
+      only.loading = "lazy";
+      f.append(only);
+      if (only.alt) f.append(Object.assign(document.createElement("figcaption"), { textContent: only.alt }));
+      p.replaceWith(f);
+    }
+  }
+  if (!edit) for (const [i, c] of [...root.querySelectorAll("figure > figcaption")].entries())
+    c.prepend(Object.assign(document.createElement("b"), { textContent: `Figure ${i + 1}. ` }));
+}
+function setCallout(q, type) {
+  q.className = `cb cb-${type.toLowerCase()}`;
+  q.dataset.cb = type;
+  q.dataset.label = CALLOUTS[type][0]; // drawn by styles.css
+}
+function videoBlock(yt, title, edit) {
+  const box = document.createElement("div");
+  const name = /^https?:/.test(title || "") ? "" : title || "";
+  if (edit) {
+    box.className = "yt-ph";
+    box.dataset.yt = `https://www.youtube.com/watch?v=${yt}`;
+    box.dataset.title = name;
+    box.contentEditable = "false";
+    box.innerHTML = `<img src="https://i.ytimg.com/vi/${yt}/hqdefault.jpg" alt=""><span>▶ ${esc(name || "YouTube video")}</span>`;
+  } else {
+    box.className = "embed";
+    box.innerHTML = `<iframe src="https://www.youtube-nocookie.com/embed/${yt}" title="${esc(name || "Video")}" loading="lazy" allowfullscreen></iframe>`;
+  }
+  return box;
+}
+function mdArticle(text, edit = false) {
+  const box = document.createElement("div");
+  box.innerHTML = md(text);
+  dressArticle(box, edit);
+  return box.innerHTML;
+}
+
+// ------------------------------------------------------------------ reading: contents, progress, text size, photo zoom
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage full or blocked */ } },
+};
+const TEXT_SIZES = [0.9, 1, 1.12, 1.25];
+
+// Contents list from the article's headings; redrawn after translating
+function drawToc() {
+  const body = document.getElementById("t-body");
+  const heads = body ? [...body.querySelectorAll("h1,h2,h3")].filter((h) => h.textContent.trim() && !h.closest("blockquote")) : [];
+  const html = heads.length < 3 ? "" : `<ol class="toc">${heads.map((h, i) =>
+    `<li class="${h.tagName === "H3" ? "sub" : ""}"><button type="button" data-toc="${i}">${esc(h.textContent)}</button></li>`).join("")}</ol>`;
+  for (const id of ["toc-side", "toc-top"]) {
+    const box = document.getElementById(id);
+    if (box) { box.hidden = !html; box.querySelector(".toc-in").innerHTML = html; }
+  }
+  return heads;
+}
+
+function setupReading(a, { cut }) {
+  const root = app.querySelector("article.read"), body = document.getElementById("t-body");
+  const bar = document.getElementById("read-bar");
+  let heads = drawToc();
+  const goTo = (el) => window.scrollTo({ top: el.getBoundingClientRect().top + scrollY - 90, behavior: "smooth" });
+
+  root.addEventListener("click", (e) => {
+    const t = e.target.closest("[data-toc]");
+    if (t) { const h = heads[+t.dataset.toc]; if (h) goTo(h); document.getElementById("toc-top").open = false; return; }
+    const img = e.target.closest(".prose img, .cover img, .media img");
+    if (img) { e.preventDefault(); zoomPhoto(img); }
+  });
+  new MutationObserver(() => { heads = drawToc(); }).observe(body, { childList: true }); // translated / original text
+
+  // Text size, remembered on this device
+  let size = TEXT_SIZES.indexOf(store.get("ce_text", 1));
+  if (size < 0) size = 1;
+  const applySize = () => {
+    body.style.setProperty("--ts", TEXT_SIZES[size]);
+    document.getElementById("ts-down").disabled = size === 0;
+    document.getElementById("ts-up").disabled = size === TEXT_SIZES.length - 1;
+  };
+  const resize = (by) => { size = Math.max(0, Math.min(TEXT_SIZES.length - 1, size + by)); store.set("ce_text", TEXT_SIZES[size]); applySize(); };
+  document.getElementById("ts-down").onclick = () => resize(-1);
+  document.getElementById("ts-up").onclick = () => resize(1);
+  applySize();
+
+  // Continue where the reader stopped. The place is kept as a paragraph number, so late-loading photos don't shift it.
+  const track = a.status === "approved" && !cut;
+  const old = track ? store.get("ce_read", {})[a.id] : null;
+  if (old?.at_block > 0 && body.children[old.at_block]) {
+    const target = () => body.children[old.at_block];
+    if (qs().get("resume")) setTimeout(() => body.isConnected && goTo(target()), 500);
+    else {
+      const chip = document.getElementById("resume");
+      chip.textContent = `Continue where you stopped (${old.pct}%) ↓`;
+      chip.hidden = false;
+      chip.onclick = () => { goTo(target()); chip.hidden = true; };
+    }
+  }
+
+  let timer;
+  const onScroll = () => {
+    if (!body.isConnected) return window.removeEventListener("scroll", onScroll);
+    const r = body.getBoundingClientRect();
+    const pct = Math.max(0, Math.min(100, Math.round(((innerHeight - r.top) / Math.max(1, r.height)) * 100)));
+    bar.style.transform = `scaleX(${scrollY < 40 ? 0 : pct / 100})`;
+    let now = -1;
+    heads.forEach((h, i) => { if (h.getBoundingClientRect().top < 140) now = i; });
+    root.querySelectorAll("[data-toc]").forEach((b) => b.classList.toggle("on", +b.dataset.toc === now));
+    if (!track) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (!body.isConnected || r.top > 0) return; // hasn't started the text yet
+      const all = store.get("ce_read", {});
+      if (pct >= 97) delete all[a.id];
+      else {
+        const at = [...body.children].findIndex((c) => c.getBoundingClientRect().bottom > 90);
+        all[a.id] = { title: a.title, topic: a.specialization || `${catLabel(a.category)} engineering`, pct, at_block: Math.max(0, at), at: Date.now() };
+      }
+      const newest = Object.entries(all).sort((x, y) => y[1].at - x[1].at).slice(0, 20);
+      store.set("ce_read", Object.fromEntries(newest));
+    }, 400);
+  };
+  window.addEventListener("scroll", onScroll, { passive: true });
+}
+
+function zoomPhoto(img) {
+  const d = document.createElement("dialog");
+  d.className = "zoom";
+  d.innerHTML = `<button type="button" class="zoom-x" aria-label="Close">✕</button><img src="${esc(img.currentSrc || img.src)}" alt="${esc(img.alt)}" referrerpolicy="no-referrer">
+    ${img.alt ? `<p>${esc(img.alt)}</p>` : ""}`;
+  document.body.append(d);
+  d.addEventListener("click", () => d.close());
+  d.addEventListener("close", () => d.remove());
+  d.showModal();
+}
+
+// ------------------------------------------------------------------ save for later (supabase/009_saved_articles.sql)
+// Signed-in members: kept in their account. Visitors, or before 009 is run: kept in this browser.
+let mySaved = new Map(); // article id → time saved
+let savedInAccount = false;
+const localSaved = () => new Map(store.get("ce_saved", []).map(([id, at]) => [Number(id), at]));
+async function loadSaved() {
+  const uid = state.session?.user?.id;
+  const local = localSaved();
+  mySaved = local;
+  savedInAccount = false;
+  if (uid) {
+    const { data, error } = await sb.from("saved_articles").select("article_id,created_at").eq("user_id", uid)
+      .order("created_at", { ascending: false }).limit(1000);
+    if (state.session?.user?.id !== uid) return;
+    if (!error) {
+      savedInAccount = true;
+      mySaved = new Map(data.map((r) => [r.article_id, r.created_at]));
+      const add = [...local.keys()].filter((id) => !mySaved.has(id));
+      if (add.length) { // saved before signing in: move to the account (skipping articles deleted since)
+        const { data: live, error: e1 } = await sb.from("articles").select("id").in("id", add);
+        const rows = (live || []).map((r) => ({ user_id: uid, article_id: r.id, created_at: local.get(r.id) }));
+        const { error: e2 } = rows.length ? await sb.from("saved_articles").insert(rows) : { error: e1 };
+        if (!e2) localStorage.removeItem("ce_saved");
+        rows.forEach((r) => mySaved.set(r.article_id, r.created_at));
+      } else localStorage.removeItem("ce_saved");
+    }
+  }
+  paintSaved();
+}
+const saveButton = (id, cls = "") => {
+  const on = mySaved.has(Number(id));
+  return `<button type="button" class="save-btn ${cls} ${on ? "on" : ""}" data-save="${id}" aria-label="Save for later" aria-pressed="${on}"><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h12v17l-6-4.5-6 4.5z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg><span>${on ? "Saved" : "Save"}</span></button>`;
+};
+function paintSaved() {
+  document.querySelectorAll("[data-save]").forEach((b) => {
+    const on = mySaved.has(Number(b.dataset.save));
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-pressed", on);
+    b.querySelector("span").textContent = on ? "Saved" : "Save";
+  });
+}
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-save]");
+  if (!b || b.disabled) return;
+  const id = Number(b.dataset.save), was = mySaved.get(id), on = !mySaved.has(id);
+  if (on) mySaved.set(id, new Date().toISOString()); else mySaved.delete(id);
+  paintSaved();
+  if (savedInAccount) {
+    b.disabled = true;
+    const uid = state.session.user.id;
+    const { error } = on
+      ? await sb.from("saved_articles").insert({ user_id: uid, article_id: id })
+      : await sb.from("saved_articles").delete().eq("user_id", uid).eq("article_id", id);
+    b.disabled = false;
+    if (error && error.code !== "23505") { // 23505: already saved on another device
+      if (on) mySaved.delete(id); else mySaved.set(id, was);
+      paintSaved();
+      return toast(error.message, "error");
+    }
+  } else store.set("ce_saved", [...mySaved]);
+  toast(on ? (state.session ? "Saved. Find it under Saved in the menu." : "Saved in this browser. Sign in to keep it on all your devices.") : "Removed from Saved");
+});
+
+// Articles started but not finished on this device
+function continueHtml(max) {
+  const items = Object.entries(store.get("ce_read", {})).filter(([, r]) => r.pct >= 5).sort((x, y) => y[1].at - x[1].at).slice(0, max);
+  return items.length ? `<h3 class="feat-h">Continue reading</h3><div class="cont-row">${items.map(([id, r]) => `<div class="cont">
+      <a href="#/article/${Number(id)}?resume=1"><small>${esc(r.topic)}</small><b dir="auto">${esc(r.title)}</b>
+        <span class="cont-bar"><i style="width:${Number(r.pct) || 0}%"></i></span><small>${Number(r.pct) || 0}% read</small></a>
+      <button type="button" data-cont-x="${Number(id)}" aria-label="Remove from Continue reading" title="Remove">✕</button></div>`).join("")}</div>` : "";
+}
+function drawContinue(max = 3) {
+  const box = document.getElementById("continue");
+  if (!box) return;
+  box.innerHTML = continueHtml(max);
+  box.hidden = !box.innerHTML;
+  box.onclick = (e) => {
+    const x = e.target.closest("[data-cont-x]");
+    if (!x) return;
+    const all = store.get("ce_read", {});
+    delete all[x.dataset.contX];
+    store.set("ce_read", all);
+    drawContinue(max);
+  };
+}
+
+async function pageSaved() {
+  view(`<div class="saved-page">
+    <h1>Saved</h1>
+    <p class="muted">${state.session ? "Articles you saved for later." : `Articles saved in this browser. <a href="#/login">Sign in</a> to keep them on all your devices.`}</p>
+    <section id="continue" class="continue" hidden></section>
+    <div class="saved-tools"><input type="search" id="sv-q" placeholder="Search saved articles" aria-label="Search saved articles">
+      <select id="sv-cat" aria-label="Field"><option value="">All fields</option><option value="civil">Civil</option><option value="mechanical">Mechanical</option></select></div>
+    <div id="list" class="list"><p class="muted">Loading…</p></div></div>`);
+  drawContinue(6);
+  await savedReady;
+  const ids = [...mySaved.keys()];
+  const { data, error } = ids.length
+    ? await sb.from("articles")
+      .select("id,title,summary,body,category,specialization,is_bot,source_url,media,published_at,author_id,author:profiles!articles_author_id_fkey(full_name,college,avatar_url)")
+      .eq("status", "approved").in("id", ids.slice(0, 300))
+    : { data: [] };
+  if (error) throw error;
+  data.sort((x, y) => new Date(mySaved.get(y.id)) - new Date(mySaved.get(x.id)));
+  const list = document.getElementById("list"), q = document.getElementById("sv-q"), cat = document.getElementById("sv-cat");
+  if (!q) return; // left the page while loading
+  const draw = () => {
+    const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const hits = data.filter((a) => (!cat.value || a.category === cat.value)
+      && words.every((w) => `${a.title} ${a.summary || ""} ${a.specialization || ""} ${a.author?.full_name || ""}`.toLowerCase().includes(w)));
+    list.innerHTML = hits.length ? hits.map((a) => articleCard(a)).join("")
+      : data.length ? `<div class="empty"><p>No saved article matches.</p></div>`
+        : `<div class="empty"><p>Nothing saved yet.</p><p class="small">Click <b>Save</b> on any article to keep it here.</p><a class="btn" href="#/">Browse articles</a></div>`;
+  };
+  document.querySelector(".saved-tools").hidden = !data.length;
+  q.addEventListener("input", draw);
+  cat.addEventListener("change", draw);
+  draw();
+}
+
 // ------------------------------------------------------------------ admin actions (shared)
 async function setStatus(id, status) {
   let note = null;
@@ -446,7 +765,9 @@ function splitAuthors(body) {
 // Key highlights: the sentences that carry results, numbers and findings (kept in step with bot/build_pages.mjs)
 const HL_WORDS = /\b(result|show|found|find|reveal|demonstrat|develop|propos|novel|new|improv|increas|reduc|decreas|enhanc|achiev|outperform|significant|efficien|first|enabl|conclu|lower|higher|faster|cheaper|stronger)\w*/gi;
 function highlightsOf(body) {
+  if (/^> \[!KEY\]/m.test(body || "")) return []; // the author wrote their own key takeaways
   const text = String(body || "")
+    .replace(/^```[\s\S]*?^```[ \t]*$/gm, "").replace(/^> \[!\w+\]/gm, "")
     .replace(/^\*\*Authors:\*\*.*$/m, "").replace(/\*\*Abstract\*\*/g, "")
     .replace(/^\*(Published in|Source:)[\s\S]*?\*\s*$/gm, "")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
@@ -529,6 +850,7 @@ function articleCard(a, words = []) {
       ${a.specialization ? `<a class="spec" href="#/?cat=${a.category}&spec=${encodeURIComponent(a.specialization)}">${esc(a.specialization)}</a>` : ""}
       <span>${fmtDate(a.published_at)}</span>
       <span>${readMins(a)} min read</span>
+      ${saveButton(a.id)}
       ${isAdmin() ? `<button class="linkish admin-del" data-del-card="${a.id}" title="Admin: delete this article">Delete</button>` : ""}
     </div>
   </article>`;
@@ -601,6 +923,7 @@ async function pageHome() {
             ${SPECIALIZATIONS[f.cat].map((s) => `<option ${s === f.spec ? "selected" : ""}>${esc(s)}</option>`).join("")}
           </select></div>` : ""}
         ${f.q ? `<p class="searching" id="searching">Searching for <b>${esc(f.q)}</b>… · <a href="${link({ q: "", page: "" })}">clear search</a></p>` : ""}
+        <section id="continue" class="continue" hidden></section>
         <section id="featured" class="featured" hidden></section>
         <div id="list" class="list"><p class="muted">Loading…</p></div>
         <div id="pager" class="pager"></div>
@@ -635,6 +958,8 @@ async function pageHome() {
   document.getElementById("spec")?.addEventListener("change", (e) => {
     location.hash = link({ spec: e.target.value, page: "" });
   });
+
+  if (!page && !f.cat && !f.kind && !f.q) drawContinue();
 
   // Admins always see live data (so deletes and approvals show at once)
   const feed = !f.cat && !f.kind && !f.q && !isAdmin() ? await loadFeed() : null;
@@ -773,6 +1098,7 @@ async function pageArticle(id) {
   const shareUrl = encodeURIComponent(location.href), shareText = encodeURIComponent(a.title);
 
   view(`<article class="read wide">
+    <div class="read-bar" id="read-bar" aria-hidden="true"></div>
     ${isAdmin() ? adminBarHtml(a) : ""}
     ${a.status === "pending" && !isAdmin() ? `<div class="notice">⏳ <b>Waiting for review.</b> Only you and the editors can see this page until it's approved.</div>` : ""}
     ${a.status === "rejected" && !isAdmin() ? `<div class="notice rejected"><b>Not published.</b>${a.review_note ? ` Reason: ${esc(a.review_note)}.` : ""} Edit the article and submit it again.</div>` : ""}
@@ -790,6 +1116,7 @@ async function pageArticle(id) {
           <div class="name">${!a.is_bot && a.author ? `<a href="#/u/${a.author_id}">${esc(s.name)}</a>` : esc(s.name)}${!a.is_bot && a.author?.college_verified ? ` <span class="badge" title="College verified by the editors">✓ verified</span>` : ""}</div>
           <div class="sub">${authors ? `By ${esc(authors)}<br>` : ""}${sub} · ${readMins(a)} min read · ${when}</div>
         </div>
+        ${a.status === "approved" ? saveButton(a.id, "big") : ""}
       </div>
     </header>
     ${cover ? `<figure class="cover"><img src="${esc(safeUrl(cover.url))}" alt="${esc(cover.name || a.title)}" referrerpolicy="no-referrer"><figcaption>${esc(cover.name || "")}</figcaption></figure>` : ""}
@@ -802,8 +1129,12 @@ async function pageArticle(id) {
           <button class="btn small ghost" id="t-go" type="button">Translate</button>
           <button class="btn small ghost" id="t-orig" type="button" hidden>Show original</button>
           <span id="t-status" class="small"></span>
+          <span class="grow"></span>
+          <span class="ts" role="group" aria-label="Text size"><button type="button" id="ts-down" aria-label="Smaller text" title="Smaller text">A−</button><button type="button" id="ts-up" aria-label="Larger text" title="Larger text">A+</button></span>
         </div>
-        <div class="prose" id="t-body" dir="auto">${md(pv.text)}</div>
+        <button type="button" class="resume" id="resume" hidden></button>
+        <details class="toc-top" id="toc-top" hidden><summary>In this article</summary><div class="toc-in"></div></details>
+        <div class="prose" id="t-body" dir="auto">${mdArticle(pv.text)}</div>
         ${pv.cut ? `<div class="gate-fade"></div>
           <div class="gate-box">
             <h3>Keep reading for free</h3>
@@ -820,6 +1151,7 @@ async function pageArticle(id) {
         ${a.status === "approved" ? `<section class="comments" id="comments"><h3>Comments</h3><div id="comment-list"><p class="muted">Loading…</p></div></section>` : ""}
       </div>
       <aside class="read-side">
+        <section class="side-box toc-side" id="toc-side" hidden><h4>In this article</h4><div class="toc-in"></div></section>
         <section class="side-box"><h4>${a.is_bot ? "About this paper" : "About the author"}</h4>${aboutAuthor}</section>
         <section class="side-box"><h4>Article info</h4><dl class="facts">${info.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl></section>
         <section class="side-box"><h4>Share</h4><div class="share">
@@ -840,6 +1172,7 @@ async function pageArticle(id) {
   if (a.status === "approved") loadReactions(a);
   wireFollow(app);
   setupTranslate(a);
+  setupReading(a, pv);
   if (isAdmin()) wireAdminBar(a);
 
   app.querySelectorAll("[data-act]").forEach((b) =>
@@ -1089,6 +1422,13 @@ async function translateText(text, target, translate) {
   return done.join("");
 }
 
+// Article text: formulas, code, photo links and box markers are kept as they are
+async function translateMd(text, target, translate) {
+  const parts = String(text || "").split(/(^```[\s\S]*?^```[ \t]*$|^> \[!\w+\][ \t]*$|^!\[[^\]]*\]\([^)]*\)[ \t]*$)/m);
+  for (let i = 0; i < parts.length; i += 2) parts[i] = await translateText(parts[i], target, translate);
+  return parts.join("");
+}
+
 function setupTranslate(a) {
   const go = document.getElementById("t-go"), orig = document.getElementById("t-orig");
   const status = document.getElementById("t-status"), sel = document.getElementById("t-lang");
@@ -1102,7 +1442,7 @@ function setupTranslate(a) {
       const tr = await makeTranslator(`${a.title}. ${a.summary || ""} ${(a.body || "").slice(0, 300)}`, target);
       title.textContent = await translateText(a.title, target, tr);
       if (summary) summary.textContent = await translateText(a.summary, target, tr);
-      body.innerHTML = md(await translateText(a._shown, target, tr));
+      body.innerHTML = mdArticle(await translateMd(a._shown, target, tr));
       status.textContent = "Machine translation — may not be exact.";
       orig.hidden = false;
     } catch (e) {
@@ -1115,7 +1455,7 @@ function setupTranslate(a) {
   orig.addEventListener("click", () => {
     title.textContent = a.title;
     if (summary) summary.textContent = a.summary;
-    body.innerHTML = md(a._shown);
+    body.innerHTML = mdArticle(a._shown);
     status.textContent = "";
     orig.hidden = true;
   });
@@ -1653,7 +1993,12 @@ function htmlToMd(root) {
   const one = (n) => lines(inl(n)).replace(/\s*\n\s*/g, " ").trim();
   const block = (n) => {
     const tag = n.tagName;
-    if (/^H[1-6]$/.test(tag)) { const t = one(n).replace(/^\*\*(.*)\*\*$/, "$1"); if (t) out.push(`${tag === "H1" || tag === "H2" ? "##" : "###"} ${t}`); }
+    if (n.dataset.fx) out.push("```formula\n" + n.dataset.fx.replace(/`{3,}/g, "") + "\n```");
+    else if (n.dataset.yt) out.push(safeUrl(n.dataset.yt) ? `[${(n.dataset.title || "Video").replace(/[[\]]/g, "")}](${safeUrl(n.dataset.yt)})` : "");
+    else if (tag === "BLOCKQUOTE" && CALLOUTS[n.dataset.cb]) {
+      const t = htmlToMd(n);
+      if (t) out.push(`> [!${n.dataset.cb}]\n` + t.split("\n").map((l) => (l ? "> " + l : ">")).join("\n"));
+    } else if (/^H[1-6]$/.test(tag)) { const t = one(n).replace(/^\*\*(.*)\*\*$/, "$1"); if (t) out.push(`${tag === "H1" || tag === "H2" ? "##" : "###"} ${t}`); }
     else if (tag === "UL" || tag === "OL") {
       const items = [];
       for (const li of n.querySelectorAll("li")) {
@@ -1736,6 +2081,7 @@ async function pageWrite(id) {
       <textarea id="wz-sub" class="wz-sub" rows="1" maxlength="500" dir="auto" placeholder="Subtitle: one or two sentences shown on the home page (optional)">${esc(a.summary || "")}</textarea>
 
       <div class="wz-tools" id="wz-tools" role="toolbar" aria-label="Formatting">
+        <div class="wz-group" data-vis><button type="button" id="wz-insert" class="wz-ins" aria-haspopup="menu" title="Add a box, formula, video… (type / on an empty line)">+ Insert</button></div>
         <div class="wz-group" data-vis>
           <button type="button" data-cmd="h2" title="Heading (type ## and a space)">H2</button>
           <button type="button" data-cmd="h3" title="Subheading (type ### and a space)">H3</button>
@@ -1766,8 +2112,10 @@ async function pageWrite(id) {
       </div>
       <input type="file" id="wz-img" accept="image/*" hidden>
 
+      <div class="wz-layouts" id="wz-layouts"></div>
+      <div class="wz-menu" id="wz-menu" role="menu" hidden></div>
       <div id="wz-body" class="prose wz-body" contenteditable="true" dir="auto" spellcheck="true"
-        role="textbox" aria-multiline="true" aria-label="Article text" data-placeholder="Tell your story… Select text to format it, or type ## for a heading, - for a list, > for a quote."></div>
+        role="textbox" aria-multiline="true" aria-label="Article text" data-placeholder="Tell your story… Type / to add a box, formula or video, ## for a heading, - for a list."></div>
       <textarea id="wz-md" class="wz-md" dir="auto" hidden spellcheck="true"
         placeholder="Markdown: ## Heading, **bold**, *italic*, - list, > quote, [link](https://…), ![photo](https://…)"></textarea>
 
@@ -1831,7 +2179,7 @@ async function pageWrite(id) {
   const bubble = $("wz-bubble"), linkBox = $("wz-linkbox");
   document.execCommand("defaultParagraphSeparator", false, "p");
 
-  const setBody = (text) => { ed.innerHTML = md(text) || "<p><br></p>"; };
+  const setBody = (text) => { ed.innerHTML = mdArticle(text, true) || "<p><br></p>"; if (ed.lastElementChild && !/^(P|H\d)$/.test(ed.lastElementChild.tagName)) ed.insertAdjacentHTML("beforeend", "<p><br></p>"); };
   const bodyText = () => (mode === "md" ? mdBox.value.trim() : htmlToMd(ed));
   setBody(a.body);
 
@@ -1856,6 +2204,7 @@ async function pageWrite(id) {
       [!!subEl.value.trim(), "Subtitle", true],
       [media.some(isImage) || !!ed.querySelector("img"), "A photo", true],
     ];
+    $("wz-layouts").hidden = mode === "md" || textLen > 0 || !!ed.querySelector("img,table,[data-fx],[data-yt]");
     $("wz-check").innerHTML = items.map(([ok, label, opt]) => `<li class="${ok ? "ok" : ""} ${opt && !ok ? "opt" : ""}">${label}${opt ? " <small>(optional)</small>" : ""}</li>`).join("");
   };
   const snapshot = () => ({
@@ -1928,10 +2277,13 @@ async function pageWrite(id) {
     if (cmd === "undo" || cmd === "redo") { ed.focus(); exec(cmd); return changed(); }
     if (cmd === "image") { keep(); return $("wz-img").click(); }
     if (cmd === "link") return openLink();
+    if (cmd === "formula") { restore(); keep(); return editFormula(); }
+    if (cmd === "video") { restore(); keep(); return editVideo(); }
     restore();
     const block = closest(/^(P|H[1-6]|PRE|LI|DIV)$/);
     const tag = block?.tagName;
-    switch (cmd) {
+    if (cmd.startsWith("cb:")) callout(cmd.slice(3));
+    else switch (cmd) {
       case "h2": case "h3": case "p": case "pre": {
         const want = cmd.toUpperCase();
         if (closest(/^(UL|OL)$/)) exec(closest(/^OL$/) ? "insertOrderedList" : "insertUnorderedList");
@@ -2010,6 +2362,170 @@ async function pageWrite(id) {
   const onSel = () => { if (!ed.isConnected) return document.removeEventListener("selectionchange", onSel); keep(); tools(); };
   document.addEventListener("selectionchange", onSel);
   window.addEventListener("scroll", () => { if (!bubble.hidden) tools(); }, { passive: true });
+
+  // ---- components: "+ Insert" menu, also opened by typing "/" on an empty line
+  const INSERTS = [
+    ...Object.entries(CALLOUTS).map(([k, [name, hint]]) => ["cb:" + k, name, hint, { KEY: "★", NOTE: "ℹ", TIP: "💡", WARNING: "⚠", EXAMPLE: "✎" }[k]]),
+    ["formula", "Formula", "An equation with its symbols explained", "ƒ"],
+    ["video", "YouTube video", "Plays inside the article", "▶"],
+    ["image", "Photo or figure", "Numbered, with a caption", "🖼"],
+    ["table", "Table", "Results, properties, comparisons", "▦"],
+    ["hr", "Divider", "A break between sections", "―"],
+  ];
+  const menu = $("wz-menu");
+  menu.innerHTML = INSERTS.map(([cmd, name, hint, ic]) =>
+    `<button type="button" role="menuitem" data-ins="${cmd}"><i aria-hidden="true">${ic}</i><span><b>${name}</b><small>${hint}</small></span></button>`).join("");
+  let slash = null; // the paragraph holding the "/" that opened the menu
+  function openMenu(rect, fromSlash = null) {
+    slash = fromSlash;
+    menu.hidden = false; bubble.hidden = true;
+    menu.style.left = Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, rect.left)) + "px";
+    const below = rect.bottom + 6;
+    menu.style.top = Math.max(8, Math.min(below, innerHeight - menu.offsetHeight - 8)) + "px";
+    menu.querySelector("button").focus({ preventScroll: true });
+  }
+  const closeMenu = () => { menu.hidden = true; slash = null; };
+  $("wz-insert").addEventListener("mousedown", (e) => e.preventDefault());
+  $("wz-insert").addEventListener("click", (e) => { if (menu.hidden) openMenu(e.currentTarget.getBoundingClientRect()); else closeMenu(); });
+  menu.addEventListener("mousedown", (e) => e.preventDefault());
+  menu.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-ins]");
+    if (!b) return;
+    if (slash?.isConnected) { slash.innerHTML = "<br>"; caretInto(slash); saved = sel().getRangeAt(0).cloneRange(); }
+    closeMenu();
+    run(b.dataset.ins);
+  });
+  menu.addEventListener("keydown", (e) => {
+    const all = [...menu.children], i = all.indexOf(document.activeElement);
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); all[(i + (e.key === "ArrowDown" ? 1 : -1) + all.length) % all.length].focus(); }
+    else if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); closeMenu(); restore(); }
+    else if (e.key === "Backspace") { e.preventDefault(); closeMenu(); restore(); exec("delete"); }
+    else if (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey) { e.preventDefault(); closeMenu(); restore(); exec("insertText", e.key); } // just typing
+  });
+  const offMenu = (e) => {
+    if (!menu.isConnected) return document.removeEventListener("mousedown", offMenu);
+    if (!menu.hidden && !menu.contains(e.target) && !e.target.closest("#wz-insert")) closeMenu();
+  };
+  document.addEventListener("mousedown", offMenu);
+
+  function callout(type) {
+    let q = closest(/^BLOCKQUOTE$/);
+    if (q?.dataset.cb === type) return run("quote"); // same box again: back to normal text
+    if (!q) {
+      if (closest(/^(UL|OL)$/)) exec(closest(/^OL$/) ? "insertOrderedList" : "insertUnorderedList");
+      exec("formatBlock", "<blockquote>");
+      q = closest(/^BLOCKQUOTE$/);
+    }
+    if (q) {
+      setCallout(q, type);
+      if (type === "KEY" && !q.textContent.trim()) { q.innerHTML = "<ul><li><br></li></ul>"; caretInto(q.querySelector("li")); }
+      if (!q.nextElementSibling) q.insertAdjacentHTML("afterend", "<p><br></p>"); // somewhere to click below the box
+    }
+  }
+
+  // Small form used for formulas, videos and photo captions. Resolves to the values, "remove" or null (cancelled).
+  function ask(title, fields, { removable = false, ok = "Insert", onOpen } = {}) {
+    return new Promise((resolve) => {
+      const d = document.createElement("dialog");
+      d.className = "ask";
+      d.innerHTML = `<form method="dialog"><h3>${title}</h3>${fields}
+        <div class="ask-btns">${removable ? `<button type="button" class="btn small danger" data-rm-block>Remove</button>` : ""}<span class="grow"></span>
+        <button type="button" class="btn small ghost" data-x>Cancel</button><button type="submit" class="btn small">${ok}</button></div></form>`;
+      document.body.append(d);
+      let out = null;
+      const form = d.querySelector("form");
+      form.addEventListener("submit", () => { out = Object.fromEntries(new FormData(form)); });
+      d.addEventListener("click", (e) => {
+        if (e.target.closest("[data-rm-block]")) { out = "remove"; d.close(); }
+        if (e.target.closest("[data-x]")) d.close();
+      });
+      d.addEventListener("close", () => { d.remove(); resolve(out); });
+      onOpen?.(d);
+      d.showModal();
+    });
+  }
+  // Puts a finished block after the paragraph with the cursor (or in place of it when it's empty)
+  function placeBlock(el) {
+    let at = saved && inEditor(saved.startContainer) ? saved.startContainer : ed.lastChild;
+    while (at && at !== ed && at.parentNode !== ed) at = at.parentNode;
+    if (at === ed) at = ed.childNodes[saved.startOffset] || ed.lastChild;
+    if (!at) ed.append(el);
+    else if (at.nodeType === 1 && at.tagName === "P" && !at.textContent.trim() && !at.querySelector("img")) at.replaceWith(el);
+    else at.after(el);
+    let next = el.nextElementSibling;
+    if (!next) { next = document.createElement("p"); next.innerHTML = "<br>"; el.after(next); }
+    ed.classList.remove("is-empty");
+    ed.focus();
+    caretInto(next);
+    keep();
+  }
+  async function editFormula(block) {
+    const symbols = ["σ", "τ", "ε", "δ", "Δ", "θ", "λ", "μ", "ν", "ρ", "η", "π", "ω", "φ", "α", "β", "γ", "Σ", "∫", "√", "≤", "≥", "≈", "·", "×", "°"];
+    const v = await ask("Formula", `
+      <div class="fx fx-live" id="fx-live" dir="ltr"></div>
+      <div class="fx-keys">${symbols.map((s) => `<button type="button" data-sym="${s}">${s}</button>`).join("")}</div>
+      <textarea name="raw" rows="5" autofocus spellcheck="false" aria-label="Formula">${esc(block?.dataset.fx || "σ_{max} = {M y}/{I}\nM: bending moment (N·mm)\ny: distance from the neutral axis (mm)\nI: second moment of area (mm⁴)")}</textarea>
+      <p class="muted small"><code>x^2</code> superscript · <code>σ_{max}</code> subscript · <code>{a}/{b}</code> fraction · explain symbols on their own lines: <code>M: bending moment</code></p>`,
+    { removable: !!block, ok: block ? "Save" : "Insert", onOpen(d) {
+      const t = d.querySelector("textarea"), draw = () => { d.querySelector("#fx-live").innerHTML = formulaHtml(t.value); };
+      t.addEventListener("input", draw);
+      d.querySelector(".fx-keys").addEventListener("click", (e) => {
+        if (!e.target.dataset.sym) return;
+        t.setRangeText(e.target.dataset.sym, t.selectionStart, t.selectionEnd, "end"); t.focus(); draw();
+      });
+      draw();
+    } });
+    if (!v) return;
+    const raw = v === "remove" ? "" : v.raw.replace(/\r/g, "").replace(/`{3,}/g, "").split("\n").map((l) => l.trim()).filter(Boolean).join("\n");
+    if (!raw) block?.remove();
+    else {
+      const box = document.createElement("div");
+      box.innerHTML = `<pre><code class="language-formula">${esc(raw)}</code></pre>`;
+      dressArticle(box, true);
+      if (block) block.replaceWith(box.firstChild); else placeBlock(box.firstChild);
+    }
+    changed();
+  }
+  async function editVideo(block) {
+    const v = await ask("YouTube video", `
+      <label>Video link <input name="url" type="url" required placeholder="https://www.youtube.com/watch?v=…" value="${esc(block?.dataset.yt || "")}"></label>
+      <label>Title (optional) <input name="title" maxlength="120" value="${esc(block?.dataset.title || "")}"></label>`, { removable: !!block, ok: block ? "Save" : "Insert" });
+    if (!v) return;
+    if (v === "remove") { block.remove(); return changed(); }
+    const yt = youtubeId(v.url);
+    if (!yt) return toast("That isn't a YouTube video link. Add other links under Cover & attachments.", "error");
+    const el = videoBlock(yt, v.title.replace(/[[\]]/g, "").trim(), true);
+    if (block) block.replaceWith(el); else placeBlock(el);
+    changed();
+  }
+  async function editPhoto(img) {
+    const v = await ask("Photo", `<label>Caption <input name="alt" maxlength="250" value="${esc(img.alt)}" placeholder="What does it show?"></label>
+      <p class="muted small">Shown under the photo as a numbered figure, and read out by screen readers.</p>`, { removable: true, ok: "Save" });
+    if (!v) return;
+    if (v === "remove") img.remove(); else img.alt = v.alt.trim();
+    changed();
+  }
+  ed.addEventListener("click", (e) => {
+    const f = e.target.closest("[data-fx]"), y = e.target.closest("[data-yt]");
+    if (f) editFormula(f); else if (y) editVideo(y); else if (e.target.tagName === "IMG") editPhoto(e.target);
+  });
+
+  // ---- layouts for an empty article. ‹…› marks what the writer still has to fill in (checked before publishing).
+  const LAYOUTS = {
+    "Case study": "> [!KEY]\n> - ‹Main result, with a number›\n> - ‹What made it work›\n> - ‹What you would do differently›\n\n## The problem\n\n‹What was needed, where, and the constraints›\n\n## Approach\n\n‹The options you compared and why you chose this one›\n\n## Results\n\n| Measure | Before | After |\n| --- | --- | --- |\n| ‹Measure› |   |   |\n\n## Lessons learned\n\n‹Advice for someone doing this next›",
+    "Explainer": "> [!KEY]\n> - ‹The idea in one sentence›\n> - ‹Where it is used›\n\n## What it is\n\n‹Plain-language definition›\n\n## How it works\n\n‹The mechanism, step by step. Add a figure with + Insert›\n\n## Where it is used\n\n‹Two or three real applications›\n\n> [!WARNING]\n> ‹A limit or common misunderstanding›\n\n## References\n\n1. ‹Book, standard or paper›",
+    "Design calculation": "## What we are calculating\n\n‹The component, the loads and the standard used›\n\n## Given data\n\n| Quantity | Value | Unit |\n| --- | --- | --- |\n| ‹Quantity› |   |   |\n\n## Method\n\n‹Which equation applies and why. Add it with + Insert, Formula›\n\n> [!EXAMPLE]\n> ‹Step 1: put the values in›\n>\n> ‹Step 2: result with units, compared with the limit›\n\n## Check and conclusion\n\n‹Is it safe? What governs the design?›",
+    "Lab or test report": "## Aim\n\n‹What you wanted to find out›\n\n## Setup and materials\n\n‹Specimens, equipment and standard. Add a photo with + Insert›\n\n## Procedure\n\n1. ‹First step›\n2. ‹Second step›\n\n## Results\n\n| Specimen | Reading | Unit |\n| --- | --- | --- |\n| ‹A1› |   |   |\n\n## Discussion\n\n‹What the numbers mean and sources of error›\n\n> [!KEY]\n> - ‹Conclusion›",
+  };
+  $("wz-layouts").innerHTML = `<span>Start with a layout:</span>${Object.keys(LAYOUTS).map((k) => `<button type="button" class="btn small ghost" data-layout="${k}">${k}</button>`).join("")}`;
+  $("wz-layouts").addEventListener("click", (e) => {
+    const k = e.target.dataset.layout;
+    if (!k) return;
+    setBody(LAYOUTS[k]);
+    ed.classList.remove("is-empty");
+    changed();
+    ed.focus();
+  });
 
   // ---- links
   function openLink() {
@@ -2097,17 +2613,17 @@ async function pageWrite(id) {
     if (!mdText.trim()) return;
     if (!mdText.includes("\n") && !/^(#{1,6}\s|[-*+]\s|\d+[.)]\s|>|```|\|)/.test(mdText)) {
       exec("insertHTML", DOMPurify.sanitize(marked.parseInline(mdText)) || esc(mdText));
-    } else exec("insertHTML", md(mdText));
+    } else exec("insertHTML", mdArticle(mdText, true));
     changed();
   });
 
   // ---- typing shortcuts: "## " heading, "- " list, "> " quote, "--- Enter" divider; Tab in tables
   ed.addEventListener("input", (e) => {
     if (e.inputType === "insertText" && e.data === " ") {
-      const b = closest(/^(P|DIV)$/);
+      const b = closest(/^(P|DIV)$/) || closest(/^BLOCKQUOTE$/);
       const t = b?.textContent.replace(/\u00a0/g, " ");
       const map = { "# ": "h2", "## ": "h2", "### ": "h3", "> ": "quote", "- ": "ul", "* ": "ul", "1. ": "ol", "``` ": "pre" };
-      if (b && map[t] && !b.querySelector("img")) {
+      if (b && map[t] && !b.querySelector("img") && (b.tagName !== "BLOCKQUOTE" || /^[uo]l$/.test(map[t]))) {
         b.innerHTML = "<br>";
         caretInto(b);
         keep();
@@ -2116,8 +2632,16 @@ async function pageWrite(id) {
         return;
       }
     }
+    if (e.inputType === "insertText" && e.data === "/") {
+      const b = closest(/^(P|DIV)$/);
+      if (b && b !== ed && b.textContent.trim() === "/" && !b.querySelector("img")) {
+        keep();
+        const r = sel().getRangeAt(0).getBoundingClientRect();
+        setTimeout(() => openMenu(r.width || r.height ? r : b.getBoundingClientRect(), b));
+      }
+    }
     tidy();
-    if (!ed.textContent.trim() && !ed.querySelector("img,hr,table")) ed.classList.add("is-empty"); else ed.classList.remove("is-empty");
+    if (!ed.textContent.trim() && !ed.querySelector("img,hr,table,blockquote")) ed.classList.add("is-empty"); else ed.classList.remove("is-empty");
     changed();
   });
   ed.addEventListener("keydown", (e) => {
@@ -2136,7 +2660,7 @@ async function pageWrite(id) {
       }
       // Quotes and code blocks: Enter at the very end leaves them (quote: once; code: on an empty last line)
       const box = closest(/^(BLOCKQUOTE|PRE)$/);
-      if (box) {
+      if (box && !closest(/^LI$/)) {
         e.preventDefault();
         const r = sel().getRangeAt(0);
         const after = document.createRange(); after.selectNodeContents(box); after.setStart(r.endContainer, r.endOffset);
@@ -2245,6 +2769,8 @@ async function pageWrite(id) {
     };
     if (payload.title.length < 5) { titleEl.focus(); throw new Error("Please give your article a title (at least 5 characters)."); }
     if (!["civil", "mechanical"].includes(category)) { document.querySelector(".wz-settings").scrollIntoView({ behavior: "smooth" }); throw new Error("Please choose the field (civil or mechanical) under Story settings."); }
+    const todo = payload.body.match(/‹[^›]*›/);
+    if (todo) throw new Error(`Still to fill in or delete: ${todo[0]}`);
     if (payload.body.length < 50 && !media.length) throw new Error("Please write at least a few sentences (50+ characters) or attach media.");
     return payload;
   };
@@ -2281,7 +2807,7 @@ async function pageWrite(id) {
           </div>
         </header>
         ${cover ? `<figure class="cover"><img src="${esc(safeUrl(cover.url))}" alt="${esc(cover.name || p.title)}"><figcaption>${esc(cover.name || "")}</figcaption></figure>` : ""}
-        <div class="prose" dir="auto">${md(p.body)}</div>
+        <div class="prose" dir="auto">${mdArticle(p.body)}</div>
         ${renderMedia(rest)}
       </article>
       ${bar("bottom")}`;
@@ -3336,7 +3862,7 @@ function pageTerms() {
         <tr><td>Date you accepted these terms</td><td>To keep a record of your agreement</td><td>Only the editors</td></tr>
       </table>
       <h3>What we don't do</h3>
-      <p>We don't sell or rent your data, show ads, or use tracking or advertising cookies. Your browser stores a sign-in token and your preferred
+      <p>We don't sell or rent your data, show ads, or use tracking or advertising cookies. Your browser also keeps your draft, saved articles (if you aren't signed in) and where you stopped reading; these stay on your device. Your browser stores a sign-in token and your preferred
         reading language so you stay signed in.</p>
       <h3>Services we use</h3>
       <ul>
@@ -3396,6 +3922,7 @@ const routes = [
   [/^\/write$/, () => pageWrite()],
   [/^\/edit\/(\d+)$/, (id) => pageWrite(id)],
   [/^\/mine$/, pageMine],
+  [/^\/saved$/, pageSaved],
   [/^\/profile$/, pageProfileEdit],
   [/^\/u\/([0-9a-f-]{36})$/, pageProfile],
   [/^\/admin$/, pageAdminDashboard],

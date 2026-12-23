@@ -86,7 +86,9 @@ function splitAuthors(body) {
 }
 const HL_WORDS = /\b(result|show|found|find|reveal|demonstrat|develop|propos|novel|new|improv|increas|reduc|decreas|enhanc|achiev|outperform|significant|efficien|first|enabl|conclu|lower|higher|faster|cheaper|stronger)\w*/gi;
 function highlightsOf(body) {
+  if (/^> \[!KEY\]/m.test(body || "")) return []; // the author wrote their own key takeaways
   const text = String(body || "")
+    .replace(/^```[\s\S]*?^```[ \t]*$/gm, "").replace(/^> \[!\w+\]/gm, "")
     .replace(/^\*\*Authors:\*\*.*$/m, "").replace(/\*\*Abstract\*\*/g, "")
     .replace(/^\*(Published in|Source:)[\s\S]*?\*\s*$/gm, "")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
@@ -148,12 +150,32 @@ function inline(s) {
     .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>").replace(/(^|\W)_([^_\s][^_]*)_(?=\W|$)/g, "$1<em>$2</em>");
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[i]}</code>`);
 }
+// Article components, kept in step with app.js: "> [!KEY]" boxes and ```formula blocks
+const CALLOUTS = { KEY: "Key takeaways", NOTE: "Note", TIP: "Tip", WARNING: "Warning", EXAMPLE: "Worked example" };
+const formulaLine = (s) => esc(s)
+  .replace(/&lt;=/g, "≤").replace(/&gt;=/g, "≥").replace(/\+\/-/g, "±").replace(/\s*\*\s*/g, " × ").replace(/\bsqrt\b/g, "√")
+  .replace(/\^\{([^{}]+)\}/g, "<sup>$1</sup>").replace(/_\{([^{}]+)\}/g, "<sub>$1</sub>")
+  .replace(/\^([-−]?\d+|\p{L})/gu, "<sup>$1</sup>").replace(/_([\p{L}\p{N}]+)/gu, "<sub>$1</sub>")
+  .replace(/\{([^{}]+)\}\s*\/\s*\{([^{}]+)\}/g, `<span class="frac"><span>$1</span><span>$2</span></span>`);
+function formulaHtml(raw) {
+  const eq = [], where = [];
+  for (const l of String(raw || "").split("\n").map((x) => x.trim()).filter(Boolean)) {
+    const m = l.match(/^([^\s:=]{1,16})\s*:\s+(.+)$/);
+    if (m) where.push(`<dt>${formulaLine(m[1])}</dt><dd>${esc(m[2])}</dd>`);
+    else if (!/^where:?$/i.test(l)) eq.push(`<div class="fx-eq">${formulaLine(l)}</div>`);
+  }
+  return eq.join("") + (where.length ? `<dl class="fx-where">${where.join("")}</dl>` : "");
+}
 function markdown(text) {
   const html = [];
   // Odd pieces are the insides of ``` code fences
-  const pieces = String(text || "").replace(/\r/g, "").split(/^```[^\n]*\n([\s\S]*?)^```[ \t]*$/m);
+  const pieces = String(text || "").replace(/\r/g, "").split(/^```([^\n]*\n[\s\S]*?)^```[ \t]*$/m);
   for (const [i, chunk] of pieces.entries()) {
-    if (i % 2) { html.push(`<pre><code>${esc(chunk.replace(/\n$/, ""))}</code></pre>`); continue; }
+    if (i % 2) {
+      const nl = chunk.indexOf("\n"), code = chunk.slice(nl + 1).replace(/\n$/, "");
+      html.push(chunk.slice(0, nl).trim() === "formula" ? `<div class="fx" dir="ltr">${formulaHtml(code)}</div>` : `<pre><code>${esc(code)}</code></pre>`);
+      continue;
+    }
     for (const b of chunk.split(/\n{2,}/)) {
       const t = b.trim();
       if (!t) continue;
@@ -169,6 +191,12 @@ function markdown(text) {
       }
       if (lines.every((l) => /^\s*[-*+]\s+/.test(l))) { html.push(`<ul>${lines.map((l) => `<li>${inline(l.replace(/^\s*[-*+]\s+/, ""))}</li>`).join("")}</ul>`); continue; }
       if (lines.every((l) => /^\s*\d+[.)]\s+/.test(l))) { html.push(`<ol>${lines.map((l) => `<li>${inline(l.replace(/^\s*\d+[.)]\s+/, ""))}</li>`).join("")}</ol>`); continue; }
+      const cb = lines[0].match(/^>\s*\[!(KEY|NOTE|TIP|WARNING|EXAMPLE)\]\s*(.*)$/);
+      if (cb && lines.every((l) => /^>/.test(l))) {
+        const inside = [cb[2], ...lines.slice(1).map((l) => l.replace(/^>\s?/, ""))].join("\n").trim();
+        html.push(`<blockquote class="cb cb-${cb[1].toLowerCase()}" data-label="${CALLOUTS[cb[1]]}">${markdown(inside)}</blockquote>`);
+        continue;
+      }
       if (lines.every((l) => /^>/.test(l))) { html.push(`<blockquote><p>${inline(lines.map((l) => l.replace(/^>\s?/, "")).join(" "))}</p></blockquote>`); continue; }
       html.push(`<p>${lines.map(inline).join("<br>")}</p>`);
     }
