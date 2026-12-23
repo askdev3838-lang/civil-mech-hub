@@ -1,0 +1,21 @@
+{
+  "id": "/",
+  "name": "CoreEngineers",
+  "short_name": "CoreEngineers",
+  "description": "Civil and mechanical engineering articles, research and R&D news.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f3ecdc",
+  "theme_color": "#f3ecdc",
+  "categories": ["education", "news"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Saved articles", "url": "/#/saved" },
+    { "name": "Write an article", "url": "/#/write" }
+  ]
+}

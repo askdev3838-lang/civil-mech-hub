@@ -63,6 +63,8 @@ function view(html) {
   window.scrollTo(0, 0);
 }
 
+let netDown = false; // the browser says it's online, but nothing answers (see checkNet)
+const online = () => navigator.onLine && !netDown;
 let savedReady = Promise.resolve(); // resolves when the saved list is loaded
 let toastTimer;
 function toast(msg, kind = "") {
@@ -206,6 +208,7 @@ function renderNav() {
   loadNotes();
   document.getElementById("logout").onclick = async () => {
     await sb.auth.signOut();
+    await clearOffline();
     localStorage.removeItem("ce_read"); // reading history is private: don't leave it on a shared computer
     await refreshMe();
     location.hash = "#/";
@@ -456,16 +459,48 @@ function dressArticle(root, edit = false) {
     if (!only) continue;
     const yt = only.tagName === "A" && youtubeId(only.href);
     if (yt) p.replaceWith(videoBlock(yt, only.textContent, edit));
-    else if (only.tagName === "IMG" && !edit) {
+    else if (only.tagName === "IMG" && edit) p.replaceWith(photoBlock(only.getAttribute("src"), only.alt, only.title));
+    else if (only.tagName === "IMG") {
       const f = document.createElement("figure");
+      if (/^(small|medium)$/.test(only.title)) f.className = `fig-${only.title}`;
+      only.removeAttribute("title");
       only.loading = "lazy";
       f.append(only);
       if (only.alt) f.append(Object.assign(document.createElement("figcaption"), { textContent: only.alt }));
       p.replaceWith(f);
     }
   }
+  if (!edit) for (const tb of root.querySelectorAll("table")) { // wide tables scroll on their own
+    const w = document.createElement("div");
+    w.className = "table-wrap";
+    tb.replaceWith(w);
+    w.append(tb);
+  }
   if (!edit) for (const [i, c] of [...root.querySelectorAll("figure > figcaption")].entries())
     c.prepend(Object.assign(document.createElement("b"), { textContent: `Figure ${i + 1}. ` }));
+}
+// A photo in the editor: same look as on the page, with the caption typed right under it.
+// Saved as ![caption](address "small"), the size only when it isn't full width.
+function photoBlock(src, caption, size) {
+  const f = document.createElement("figure");
+  f.className = "ph";
+  f.contentEditable = "false";
+  f.draggable = true;
+  const img = document.createElement("img");
+  img.src = src;
+  img.alt = "";
+  const cap = document.createElement("figcaption");
+  cap.setAttribute("contenteditable", "true");
+  cap.dataset.placeholder = "Write a caption (optional)";
+  cap.textContent = caption || "";
+  f.append(img, cap);
+  setPhotoSize(f, size);
+  return f;
+}
+function setPhotoSize(f, size) {
+  f.classList.remove("fig-small", "fig-medium");
+  delete f.dataset.size;
+  if (/^(small|medium)$/.test(size || "")) { f.dataset.size = size; f.classList.add(`fig-${size}`); }
 }
 function setCallout(q, type) {
   q.className = `cb cb-${type.toLowerCase()}`;
@@ -600,8 +635,12 @@ const localSaved = () => new Map(store.get("ce_saved", []).map(([id, at]) => [Nu
 async function loadSaved() {
   const uid = state.session?.user?.id;
   const local = localSaved();
-  mySaved = local;
   savedInAccount = false;
+  if (!online()) { // what's on this device
+    mySaved = new Map([...Object.entries(offlineIndex()).map(([id, r]) => [Number(id), r.at]), ...local]);
+    return paintSaved();
+  }
+  mySaved = local;
   if (uid) {
     const { data, error } = await sb.from("saved_articles").select("article_id,created_at").eq("user_id", uid)
       .order("created_at", { ascending: false }).limit(1000);
@@ -617,9 +656,10 @@ async function loadSaved() {
         if (!e2) localStorage.removeItem("ce_saved");
         rows.forEach((r) => mySaved.set(r.article_id, r.created_at));
       } else localStorage.removeItem("ce_saved");
-    }
+    } else if (error.code !== "PGRST205") return paintSaved(); // no answer: keep the offline copies as they are
   }
   paintSaved();
+  syncOffline();
 }
 const saveButton = (id, cls = "") => {
   const on = mySaved.has(Number(id));
@@ -636,6 +676,7 @@ function paintSaved() {
 document.addEventListener("click", async (e) => {
   const b = e.target.closest("[data-save]");
   if (!b || b.disabled) return;
+  if (!online()) return toast("You're offline. Save or remove articles when you're connected again.");
   const id = Number(b.dataset.save), was = mySaved.get(id), on = !mySaved.has(id);
   if (on) mySaved.set(id, new Date().toISOString()); else mySaved.delete(id);
   paintSaved();
@@ -652,6 +693,7 @@ document.addEventListener("click", async (e) => {
       return toast(error.message, "error");
     }
   } else store.set("ce_saved", [...mySaved]);
+  syncOffline();
   toast(on ? (state.session ? "Saved. Find it under Saved in the menu." : "Saved in this browser. Sign in to keep it on all your devices.") : "Removed from Saved");
 });
 
@@ -682,6 +724,8 @@ async function pageSaved() {
   view(`<div class="saved-page">
     <h1>Saved</h1>
     <p class="muted">${state.session ? "Articles you saved for later." : `Articles saved in this browser. <a href="#/login">Sign in</a> to keep them on all your devices.`}</p>
+    <p class="small ok" id="offline-note">${offlineNote()}</p>
+    ${isApp() ? "" : `<p class="small"><button type="button" class="btn small ghost" data-install ${installPrompt ? "" : "hidden"}>Install the app</button>${isIphone ? "To install on iPhone or iPad: tap Share, then <b>Add to Home Screen</b>." : ""}</p>`}
     <section id="continue" class="continue" hidden></section>
     <div class="saved-tools"><input type="search" id="sv-q" placeholder="Search saved articles" aria-label="Search saved articles">
       <select id="sv-cat" aria-label="Field"><option value="">All fields</option><option value="civil">Civil</option><option value="mechanical">Mechanical</option></select></div>
@@ -689,12 +733,13 @@ async function pageSaved() {
   drawContinue(6);
   await savedReady;
   const ids = [...mySaved.keys()];
-  const { data, error } = ids.length
+  const copies = async () => (await Promise.all(Object.keys(offlineIndex()).map(offlineArticle))).filter(Boolean);
+  let { data, error } = !online() ? { data: await copies() } : ids.length
     ? await sb.from("articles")
       .select("id,title,summary,body,category,specialization,is_bot,source_url,media,published_at,author_id,author:profiles!articles_author_id_fkey(full_name,college,avatar_url)")
       .eq("status", "approved").in("id", ids.slice(0, 300))
     : { data: [] };
-  if (error) throw error;
+  if (error) { data = await copies(); if (!data.length) throw error; }
   data.sort((x, y) => new Date(mySaved.get(y.id)) - new Date(mySaved.get(x.id)));
   const list = document.getElementById("list"), q = document.getElementById("sv-q"), cat = document.getElementById("sv-cat");
   if (!q) return; // left the page while loading
@@ -712,6 +757,97 @@ async function pageSaved() {
   draw();
 }
 
+// ------------------------------------------------------------------ offline reading and installing the app (sw.js)
+// The newest saved articles are copied to this device, with photos uploaded to our own storage.
+// Database answers aren't cached anywhere else. Copies are removed on sign-out.
+const OFFLINE_MAX = 50;
+const offlineIndex = () => store.get("ce_offline", {}); // id → { u: updated_at, full, at: saved time, img: [urls] }
+const offlineUrl = (id) => `${location.origin}/_offline/article/${id}`;
+const ARTICLE_COLS = "*, author:profiles!articles_author_id_fkey(full_name,college,stream,specialization,year_of_passing,college_verified,avatar_url,headline)";
+async function offlineArticle(id) {
+  if (!("caches" in window) || !offlineIndex()[id]) return null;
+  try { return await (await (await caches.open("ce-articles")).match(offlineUrl(id)))?.json() || null; } catch { return null; }
+}
+let syncing = Promise.resolve();
+const syncOffline = () => (syncing = syncing.then(syncOfflineNow).catch(() => {}));
+async function syncOfflineNow() {
+  if (!("caches" in window) || !online()) return;
+  const uid = state.session?.user?.id, want = [...mySaved].sort((x, y) => new Date(y[1]) - new Date(x[1])).slice(0, OFFLINE_MAX);
+  const idx = offlineIndex(), ids = want.map(([id]) => id);
+  if (!ids.length && !Object.keys(idx).length) return;
+  const { data: now, error } = ids.length ? await sb.from("articles").select("id,updated_at").eq("status", "approved").in("id", ids) : { data: [] };
+  if (error) return;
+  if (!uid && Object.values(idx).some((r) => r.full)) return; // a member's sign-in couldn't be renewed just now: keep their copies
+  const fresh = new Map(now.map((r) => [r.id, r.updated_at]));
+  const arts = await caches.open("ce-articles"), imgs = await caches.open("ce-img");
+  for (const id of Object.keys(idx)) if (!fresh.has(Number(id))) {
+    await arts.delete(offlineUrl(id));
+    for (const u of idx[id].img || []) await imgs.delete(u);
+    delete idx[id];
+  }
+  const get = ids.filter((id) => fresh.has(id) && (!idx[id] || idx[id].u !== fresh.get(id) || (uid && !idx[id].full)));
+  const { data } = get.length ? await sb.from("articles").select(ARTICLE_COLS).in("id", get) : { data: [] };
+  if (state.session?.user?.id !== uid) return; // signed out meanwhile
+  for (const a of data || []) {
+    await arts.put(offlineUrl(a.id), new Response(JSON.stringify(a), { headers: { "content-type": "application/json" } }));
+    const own = `${CONFIG.SUPABASE_URL}/storage/`; // other sites don't allow copying their photos
+    const img = [...new Set([...(a.media || []).filter(isImage).map((m) => m.url),
+      ...[...String(a.body || "").matchAll(/!\[[^\]]*\]\((https?:[^)\s]+)[^)]*\)/g)].map((m) => m[1])])].filter((u) => u.startsWith(own)).slice(0, 12);
+    await Promise.all(img.map(async (u) => {
+      try { if (!(await imgs.match(u))) { const r = await fetch(u); if (r.ok) await imgs.put(u, r); } } catch { /* photo missing offline, text still there */ }
+    }));
+    idx[a.id] = { u: a.updated_at, full: !!uid, img };
+  }
+  for (const [id, at] of want) if (idx[id]) idx[id].at = at;
+  store.set("ce_offline", idx);
+  const note = document.getElementById("offline-note");
+  if (note) note.textContent = offlineNote();
+}
+const offlineNote = () => {
+  const n = Object.keys(offlineIndex()).length;
+  return n && "serviceWorker" in navigator ? `${n} article${n === 1 ? " is" : "s are"} ready to read offline on this device.` : "";
+};
+async function clearOffline() {
+  await syncing; // so a copy being made right now is removed too
+  localStorage.removeItem("ce_offline");
+  if ("caches" in window) await Promise.all([caches.delete("ce-articles"), caches.delete("ce-img")]).catch(() => {});
+}
+
+const drawOnline = () => { document.getElementById("offline-bar").hidden = online(); };
+// Really connected? The browser also says "online" on a dead Wi-Fi, so ask our own server (sw.js never answers this one)
+async function checkNet() {
+  const stop = new AbortController(), t = setTimeout(() => stop.abort(), 4000);
+  try { await fetch("robots.txt?ping", { method: "HEAD", cache: "no-store", signal: stop.signal }); netDown = false; } catch { netDown = true; }
+  clearTimeout(t);
+  drawOnline();
+  if (netDown) { clearTimeout(netTimer); netTimer = setTimeout(backOnline, 15000); }
+  return online();
+}
+let netTimer;
+async function backOnline() {
+  if (!(await checkNet())) return;
+  await refreshMe();
+  if (!app.querySelector(".wz, article.read")) router(); // don't disturb someone who is writing or reading
+}
+window.addEventListener("offline", drawOnline);
+window.addEventListener("online", backOnline);
+
+// Installing: Chrome, Edge and Android offer it through this event; iPhones only through the Share menu
+let installPrompt = null;
+const isApp = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const isIphone = /iPhone|iPad|iPod/.test(navigator.userAgent);
+function drawInstall() { document.querySelectorAll("[data-install]").forEach((b) => (b.hidden = !installPrompt)); }
+window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installPrompt = e; drawInstall(); });
+window.addEventListener("appinstalled", () => { installPrompt = null; drawInstall(); toast("Installed. Open CoreEngineers from your home screen or apps."); });
+document.addEventListener("click", async (e) => {
+  if (!e.target.closest("[data-install]") || !installPrompt) return;
+  const p = installPrompt;
+  installPrompt = null; // each prompt works only once
+  drawInstall();
+  p.prompt();
+});
+if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+
 // ------------------------------------------------------------------ notifications (supabase/010_notifications.sql)
 let notes = null; // newest notifications of the signed-in member; null = signed out, or 010 isn't there
 let notesAt = 0;
@@ -725,6 +861,7 @@ const NOTE_TEXT = {
 };
 async function loadNotes(force = false) {
   const uid = state.session?.user?.id;
+  if (!online()) return paintBell();
   if (!uid) { notes = null; notesAt = 0; return paintBell(); }
   if (!force && Date.now() - notesAt < 60000) return paintBell();
   notesAt = Date.now();
@@ -1131,12 +1268,14 @@ async function loadFeatured(list) {
 
 async function pageArticle(id) {
   view(`<p class="muted">Loading…</p>`);
-  const { data: a, error } = await sb
-    .from("articles")
-    .select("*, author:profiles!articles_author_id_fkey(full_name,college,stream,specialization,year_of_passing,college_verified,avatar_url,headline)")
-    .eq("id", id)
-    .maybeSingle();
-  if (error) throw error;
+  let { data: a, error } = online() ? await sb.from("articles").select(ARTICLE_COLS).eq("id", id).maybeSingle() : { error: new Error("offline") };
+  let copy = false; // reading the copy on this device
+  if (error) {
+    a = await offlineArticle(id);
+    copy = !!a;
+    if (!a && !online()) return view(`<div class="empty"><p>You're offline, and this article isn't saved on this device.</p><a class="btn" href="#/saved">Saved articles</a></div>`);
+    if (!a) throw error;
+  }
   if (!a) return view(`<div class="empty"><p>This article doesn't exist or hasn't been published yet.</p></div>`);
 
   document.title = `${a.title} | ${CONFIG.SITE_NAME}`;
@@ -1157,7 +1296,7 @@ async function pageArticle(id) {
   const when = fmtDate(a.published_at || a.created_at);
 
   // Visitors who aren't signed in see the first part of longer articles
-  const gated = !state.session && a.status === "approved";
+  const gated = !state.session && !(copy && offlineIndex()[id]?.full) && a.status === "approved";
   const pv = gated ? previewOf(text) : { text, cut: false };
   a._shown = pv.text;
 
@@ -1187,7 +1326,7 @@ async function pageArticle(id) {
 
   view(`<article class="read wide">
     <div class="read-bar" id="read-bar" aria-hidden="true"></div>
-    ${isAdmin() ? adminBarHtml(a) : ""}
+    ${isAdmin() && !copy ? adminBarHtml(a) : ""}
     ${a.status === "pending" && !isAdmin() ? `<div class="notice">⏳ <b>Waiting for review.</b> Only you and the editors can see this page until it's approved.</div>` : ""}
     ${a.status === "rejected" && !isAdmin() ? `<div class="notice rejected"><b>Not published.</b>${a.review_note ? ` Reason: ${esc(a.review_note)}.` : ""} Edit the article and submit it again.</div>` : ""}
     <header class="read-head">
@@ -1222,7 +1361,7 @@ async function pageArticle(id) {
         </div>
         <button type="button" class="resume" id="resume" hidden></button>
         <details class="toc-top" id="toc-top" hidden><summary>In this article</summary><div class="toc-in"></div></details>
-        <div class="prose" id="t-body" dir="auto">${mdArticle(pv.text)}</div>
+        <div class="prose ${a.is_bot ? "dropcap" : ""}" id="t-body" dir="auto">${mdArticle(pv.text)}</div>
         ${pv.cut ? `<div class="gate-fade"></div>
           <div class="gate-box">
             <h3>Keep reading for free</h3>
@@ -1255,15 +1394,16 @@ async function pageArticle(id) {
   document.getElementById("copy-link").addEventListener("click", async () => {
     try { await navigator.clipboard.writeText(location.href); toast("Link copied"); } catch { toast("Couldn't copy, please copy the address bar", "error"); }
   });
-  if (a.status === "approved") loadRelated(a);
-  if (a.status === "approved") loadComments(a.id).then(() => { // from a notification: go to the discussion
+  if (copy) document.getElementById("comment-list").innerHTML = `<p class="muted">Comments need an internet connection.</p>`;
+  if (a.status === "approved" && !copy) loadRelated(a);
+  if (a.status === "approved" && !copy) loadComments(a.id).then(() => { // from a notification: go to the discussion
     if (qs().get("c")) setTimeout(() => document.getElementById("comments")?.scrollIntoView(), 500);
   });
-  if (a.status === "approved") loadReactions(a);
-  wireFollow(app);
+  if (a.status === "approved" && !copy) loadReactions(a);
+  if (!copy) wireFollow(app);
   setupTranslate(a);
   setupReading(a, pv);
-  if (isAdmin()) wireAdminBar(a);
+  if (isAdmin() && !copy) wireAdminBar(a);
 
   app.querySelectorAll("[data-act]").forEach((b) =>
     b.addEventListener("click", async () => {
@@ -2030,7 +2170,7 @@ function articleFilePaths(a) {
 }
 // First photo inside the text, used as the card picture when there are no attachments
 function bodyImage(body) {
-  const m = String(body || "").match(/!\[([^\]]*)\]\((https:[^)\s]+)\)/);
+  const m = String(body || "").match(/!\[([^\]]*)\]\((https:[^)\s]+)[^)]*\)/);
   return m && safeUrl(m[2]) ? { type: "image", url: m[2], name: m[1] } : null;
 }
 
@@ -2083,7 +2223,11 @@ function htmlToMd(root) {
   const one = (n) => lines(inl(n)).replace(/\s*\n\s*/g, " ").trim();
   const block = (n) => {
     const tag = n.tagName;
-    if (n.dataset.fx) out.push("```formula\n" + n.dataset.fx.replace(/`{3,}/g, "") + "\n```");
+    if (tag === "FIGURE" && n.querySelector("img")) {
+      const img = n.querySelector("img"), u = safeUrl(img.getAttribute("src") || ""); // still uploading: not saved yet
+      const cap = (n.querySelector("figcaption")?.textContent || img.alt || "").replace(/[[\]]/g, "").replace(/\s+/g, " ").trim();
+      if (u) out.push(`![${cap}](${u}${n.dataset.size ? ` "${n.dataset.size}"` : ""})`);
+    } else if (n.dataset.fx) out.push("```formula\n" + n.dataset.fx.replace(/`{3,}/g, "") + "\n```");
     else if (n.dataset.yt) out.push(safeUrl(n.dataset.yt) ? `[${(n.dataset.title || "Video").replace(/[[\]]/g, "")}](${safeUrl(n.dataset.yt)})` : "");
     else if (tag === "BLOCKQUOTE" && CALLOUTS[n.dataset.cb]) {
       const t = htmlToMd(n);
@@ -2163,19 +2307,12 @@ async function pageWrite(id) {
     <div id="wz-restore"></div>
 
     <div id="wz-write" class="wz-grid"><div class="wz-main">
-      <div class="notice wz-how">${admin
-        ? `<b>You're an editor:</b> your articles go live as soon as you click <b>Publish now</b> on the preview, with no review step.`
-        : `<b>How publishing works:</b> write your article, check the <b>Preview</b>, then submit it. An editor reviews it (usually within a day), and you can follow it on <a href="#/mine">My articles</a>. Only civil or mechanical engineering topics are accepted.${id && a.status === "approved" ? " <b>Editing a published article sends it back for review.</b>" : ""}`}</div>
-
-      <textarea id="wz-title" class="wz-title" rows="1" maxlength="200" dir="auto" placeholder="Title">${esc(a.title)}</textarea>
-      <textarea id="wz-sub" class="wz-sub" rows="1" maxlength="500" dir="auto" placeholder="Subtitle: one or two sentences shown on the home page (optional)">${esc(a.summary || "")}</textarea>
-
       <div class="wz-tools" id="wz-tools" role="toolbar" aria-label="Formatting">
-        <div class="wz-group" data-vis><button type="button" id="wz-insert" class="wz-ins" aria-haspopup="menu" title="Add a box, formula, video… (type / on an empty line)">+ Insert</button></div>
+        <div class="wz-group" data-vis><button type="button" id="wz-insert" class="wz-ins" aria-haspopup="menu" title="Add a box, formula, video… (type / on an empty line)">+ Insert</button><button type="button" data-cmd="image" class="wz-photo" title="Add photos at the cursor">Photo</button></div>
         <div class="wz-group" data-vis>
-          <button type="button" data-cmd="h2" title="Heading (type ## and a space)">H2</button>
-          <button type="button" data-cmd="h3" title="Subheading (type ### and a space)">H3</button>
-          <button type="button" data-cmd="p" title="Normal text">¶</button>
+          <button type="button" data-cmd="h2" title="Heading (type ## and a space)">Heading</button>
+          <button type="button" data-cmd="h3" title="Subheading (type ### and a space)">Subheading</button>
+          <button type="button" data-cmd="p" title="Normal text">Text</button>
         </div>
         <div class="wz-group" data-vis>
           <button type="button" data-cmd="bold" title="Bold (Ctrl+B)"><b>B</b></button>
@@ -2191,7 +2328,6 @@ async function pageWrite(id) {
           <button type="button" data-cmd="pre" title="Code block, e.g. calculations (type \`\`\` and a space)">{ }</button>
         </div>
         <div class="wz-group" data-vis>
-          <button type="button" data-cmd="image" title="Insert a photo or figure here">🖼</button>
           <button type="button" data-cmd="table" title="Insert a table (Tab moves to the next cell and adds rows)">▦</button>
           <button type="button" data-cmd="hr" title="Divider (type --- and press Enter)">―</button>
         </div>
@@ -2200,12 +2336,21 @@ async function pageWrite(id) {
           <button type="button" data-cmd="redo" title="Redo (Ctrl+Y)">↷</button>
         </div>
       </div>
-      <input type="file" id="wz-img" accept="image/*" hidden>
+      <textarea id="wz-title" class="wz-title" rows="1" maxlength="200" dir="auto" placeholder="Title">${esc(a.title)}</textarea>
+      <textarea id="wz-sub" class="wz-sub" rows="1" maxlength="500" dir="auto" placeholder="Subtitle: one or two sentences shown on the home page (optional)">${esc(a.summary || "")}</textarea>
+      <div id="wz-cover"></div>
+      <input type="file" id="wz-cover-in" accept="image/*" hidden>
+
+      <input type="file" id="wz-img" accept="image/*" multiple hidden>
 
       <div class="wz-layouts" id="wz-layouts"></div>
       <div class="wz-menu" id="wz-menu" role="menu" hidden></div>
+      <div class="wz-canvas" id="wz-canvas">
       <div id="wz-body" class="prose wz-body" contenteditable="true" dir="auto" spellcheck="true"
-        role="textbox" aria-multiline="true" aria-label="Article text" data-placeholder="Tell your story… Type / to add a box, formula or video, ## for a heading, - for a list."></div>
+        role="textbox" aria-multiline="true" aria-label="Article text" data-placeholder="Start writing… Use + Insert, or type / on an empty line, to add photos, boxes and formulas."></div>
+      <button type="button" class="wz-plus" id="wz-plus" aria-label="Add something here" title="Add a photo, box, formula… here" hidden>+</button>
+      <div class="wz-line" id="wz-line" hidden></div>
+      </div>
       <textarea id="wz-md" class="wz-md" dir="auto" hidden spellcheck="true"
         placeholder="Markdown: ## Heading, **bold**, *italic*, - list, > quote, [link](https://…), ![photo](https://…)"></textarea>
 
@@ -2239,11 +2384,11 @@ async function pageWrite(id) {
           <p class="muted small wz-hint">Helps readers find your article under the right topic.</p>
         </section>
         <section class="wz-card">
-          <h4>Cover &amp; attachments</h4>
-          <p class="muted small wz-hint">The first photo here becomes the cover. To put a photo inside the text, use 🖼 in the toolbar.</p>
+          <h4>Attachments</h4>
+          <p class="muted small wz-hint">Files and links listed at the end of the article. Photos go into the text, where your cursor is.</p>
           <div id="media-list"></div>
           <label class="wz-drop">⬆ Upload files
-            <small>Photos, PDFs, drawings, audio, up to ${MAX_FILE_MB} MB each</small>
+            <small>PDFs, drawings, spreadsheets, audio, up to ${MAX_FILE_MB} MB each</small>
             <input type="file" id="file" multiple hidden
               accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.dwg,.dxf,.step,.stp,.zip,.txt,.csv"></label>
           <span id="upload-status" class="muted small"></span>
@@ -2256,6 +2401,9 @@ async function pageWrite(id) {
         <section class="wz-card">
           <h4>Before you publish</h4>
           <ul class="wz-check" id="wz-check"></ul>
+          <p class="muted small wz-how">${admin
+            ? "You're an editor: your article goes live as soon as you click Publish now on the preview."
+            : `After you submit, an editor reviews it, usually within a day. Follow it on <a href="#/mine">My articles</a>. Only civil or mechanical engineering topics are accepted.${id && a.status === "approved" ? " <b>Editing a published article sends it back for review.</b>" : ""}`}</p>
           <button class="btn wz-side-go" type="button" id="wz-preview2">Preview ${admin ? "&amp; publish" : "&amp; submit"} →</button>
         </section>
       </aside>
@@ -2302,8 +2450,10 @@ async function pageWrite(id) {
     category: document.querySelector("input[name=wz-cat]:checked")?.value || "",
     specialization: $("specialization").value, media, at: Date.now(),
   });
-  function changed() {
+  function changed(remember = true) {
     count();
+    if (remember) recordSoon();
+    plusOnEmptyLine();
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
       try { localStorage.setItem(draftKey, JSON.stringify(snapshot())); $("wz-saved").textContent = "Draft saved in this browser"; } catch { /* storage full or blocked */ }
@@ -2364,12 +2514,15 @@ async function pageWrite(id) {
 
   // ---- formatting commands
   const run = (cmd) => {
-    if (cmd === "undo" || cmd === "redo") { ed.focus(); exec(cmd); return changed(); }
+    if (cmd === "undo") return undo();
+    if (cmd === "redo") return redo();
     if (cmd === "image") { keep(); return $("wz-img").click(); }
     if (cmd === "link") return openLink();
     if (cmd === "formula") { restore(); keep(); return editFormula(); }
     if (cmd === "video") { restore(); keep(); return editVideo(); }
     restore();
+    if (closest(/^FIGCAPTION$/)) return toast("Captions are plain text. Click in the article text first.");
+    record();
     const block = closest(/^(P|H[1-6]|PRE|LI|DIV)$/);
     const tag = block?.tagName;
     if (cmd.startsWith("cb:")) callout(cmd.slice(3));
@@ -2449,16 +2602,16 @@ async function pageWrite(id) {
     }
     bubble.hidden = true;
   }
-  const onSel = () => { if (!ed.isConnected) return document.removeEventListener("selectionchange", onSel); keep(); tools(); };
+  const onSel = () => { if (!ed.isConnected) return document.removeEventListener("selectionchange", onSel); keep(); tools(); plusOnEmptyLine(); };
   document.addEventListener("selectionchange", onSel);
   window.addEventListener("scroll", () => { if (!bubble.hidden) tools(); }, { passive: true });
 
   // ---- components: "+ Insert" menu, also opened by typing "/" on an empty line
   const INSERTS = [
+    ["image", "Photo", "One or more, with captions", "🖼"],
     ...Object.entries(CALLOUTS).map(([k, [name, hint]]) => ["cb:" + k, name, hint, { KEY: "★", NOTE: "ℹ", TIP: "💡", WARNING: "⚠", EXAMPLE: "✎" }[k]]),
     ["formula", "Formula", "An equation with its symbols explained", "ƒ"],
     ["video", "YouTube video", "Plays inside the article", "▶"],
-    ["image", "Photo or figure", "Numbered, with a caption", "🖼"],
     ["table", "Table", "Results, properties, comparisons", "▦"],
     ["hr", "Divider", "A break between sections", "―"],
   ];
@@ -2474,14 +2627,17 @@ async function pageWrite(id) {
     menu.style.top = Math.max(8, Math.min(below, innerHeight - menu.offsetHeight - 8)) + "px";
     menu.querySelector("button").focus({ preventScroll: true });
   }
-  const closeMenu = () => { menu.hidden = true; slash = null; };
+  const closeMenu = () => {
+    menu.hidden = true; slash = null;
+    ed.querySelectorAll("p[data-temp]").forEach((p) => { if (p.textContent.trim()) delete p.dataset.temp; else p.remove(); }); // opened with "+" but nothing chosen
+  };
   $("wz-insert").addEventListener("mousedown", (e) => e.preventDefault());
   $("wz-insert").addEventListener("click", (e) => { if (menu.hidden) openMenu(e.currentTarget.getBoundingClientRect()); else closeMenu(); });
   menu.addEventListener("mousedown", (e) => e.preventDefault());
   menu.addEventListener("click", (e) => {
     const b = e.target.closest("[data-ins]");
     if (!b) return;
-    if (slash?.isConnected) { slash.innerHTML = "<br>"; caretInto(slash); saved = sel().getRangeAt(0).cloneRange(); }
+    if (slash?.isConnected) { delete slash.dataset.temp; slash.innerHTML = "<br>"; caretInto(slash); saved = sel().getRangeAt(0).cloneRange(); }
     closeMenu();
     run(b.dataset.ins);
   });
@@ -2534,21 +2690,6 @@ async function pageWrite(id) {
       d.showModal();
     });
   }
-  // Puts a finished block after the paragraph with the cursor (or in place of it when it's empty)
-  function placeBlock(el) {
-    let at = saved && inEditor(saved.startContainer) ? saved.startContainer : ed.lastChild;
-    while (at && at !== ed && at.parentNode !== ed) at = at.parentNode;
-    if (at === ed) at = ed.childNodes[saved.startOffset] || ed.lastChild;
-    if (!at) ed.append(el);
-    else if (at.nodeType === 1 && at.tagName === "P" && !at.textContent.trim() && !at.querySelector("img")) at.replaceWith(el);
-    else at.after(el);
-    let next = el.nextElementSibling;
-    if (!next) { next = document.createElement("p"); next.innerHTML = "<br>"; el.after(next); }
-    ed.classList.remove("is-empty");
-    ed.focus();
-    caretInto(next);
-    keep();
-  }
   async function editFormula(block) {
     const symbols = ["σ", "τ", "ε", "δ", "Δ", "θ", "λ", "μ", "ν", "ρ", "η", "π", "ω", "φ", "α", "β", "γ", "Σ", "∫", "√", "≤", "≥", "≈", "·", "×", "°"];
     const v = await ask("Formula", `
@@ -2588,16 +2729,9 @@ async function pageWrite(id) {
     if (block) block.replaceWith(el); else placeBlock(el);
     changed();
   }
-  async function editPhoto(img) {
-    const v = await ask("Photo", `<label>Caption <input name="alt" maxlength="250" value="${esc(img.alt)}" placeholder="What does it show?"></label>
-      <p class="muted small">Shown under the photo as a numbered figure, and read out by screen readers.</p>`, { removable: true, ok: "Save" });
-    if (!v) return;
-    if (v === "remove") img.remove(); else img.alt = v.alt.trim();
-    changed();
-  }
   ed.addEventListener("click", (e) => {
     const f = e.target.closest("[data-fx]"), y = e.target.closest("[data-yt]");
-    if (f) editFormula(f); else if (y) editVideo(y); else if (e.target.tagName === "IMG") editPhoto(e.target);
+    if (f) editFormula(f); else if (y) editVideo(y);
   });
 
   // ---- layouts for an empty article. ‹…› marks what the writer still has to fill in (checked before publishing).
@@ -2654,7 +2788,73 @@ async function pageWrite(id) {
     if (!linkBox.hidden && !linkBox.contains(e.target)) closeLink();
   });
 
-  // ---- photos inside the text
+  // ---- where a block goes: at the cursor, splitting the paragraph if the cursor is in the middle of it
+  const cleanHtml = () => {
+    const c = ed.cloneNode(true);
+    c.querySelectorAll(".phbar").forEach((x) => x.remove());
+    c.querySelectorAll(".picked,.cur-empty").forEach((x) => x.classList.remove("picked", "cur-empty"));
+    return c.innerHTML;
+  };
+  const emptyP = () => { const p = document.createElement("p"); p.innerHTML = "<br>"; return p; };
+  const isBlankP = (n) => n?.nodeType === 1 && n.tagName === "P" && !n.textContent.trim() && !n.querySelector("img");
+  function placeBlock(el) {
+    let at = saved && inEditor(saved.startContainer) ? saved.startContainer : null;
+    while (at && at !== ed && at.parentNode !== ed) at = at.parentNode;
+    if (at === ed) at = ed.childNodes[saved.startOffset] || ed.lastChild;
+    at ||= ed.lastChild;
+    if (!at) ed.append(el);
+    else if (isBlankP(at)) at.replaceWith(el);
+    else if (at.nodeType === 1 && at.tagName === "P" && saved && at.contains(saved.startContainer)) {
+      const tail = document.createRange();
+      tail.selectNodeContents(at);
+      tail.setStart(saved.startContainer, saved.startOffset);
+      const rest = document.createElement("p");
+      rest.append(tail.extractContents());
+      at.after(el);
+      if (rest.textContent.trim() || rest.querySelector("img")) el.after(rest);
+      if (isBlankP(at)) at.remove();
+    } else at.after(el);
+    afterPlace(el);
+  }
+  function afterPlace(el) {
+    if (!el.nextElementSibling) el.after(emptyP()); // always a line to go on writing
+    ed.classList.remove("is-empty");
+    ed.focus({ preventScroll: true });
+    caretInto(el.nextElementSibling.isContentEditable ? el.nextElementSibling : el);
+    keep();
+  }
+
+  // ---- undo / redo for the whole text, so photos, boxes and formulas are covered too
+  let past = [], ahead = [], current = null, histTimer;
+  const record = () => {
+    clearTimeout(histTimer);
+    const now = cleanHtml();
+    if (now === current) return;
+    if (current !== null) { past.push(current); if (past.length > 100) past.shift(); }
+    current = now; ahead = [];
+  };
+  const recordSoon = () => { clearTimeout(histTimer); histTimer = setTimeout(record, 350); };
+  function travel(back) {
+    record();
+    const from = back ? past : ahead, to = back ? ahead : past;
+    if (!from.length) return;
+    pick(null);
+    to.push(current);
+    const before = [...ed.children].map((c) => c.outerHTML);
+    current = from.pop();
+    ed.innerHTML = current;
+    ed.querySelectorAll("[data-up]").forEach((f) => finishUpload(f, uploaded.get(f.dataset.up)));
+    const i = [...ed.children].findIndex((c, n) => c.outerHTML !== before[n]);
+    const spot = ed.children[i < 0 ? ed.children.length - 1 : i];
+    ed.focus({ preventScroll: true });
+    if (spot?.isContentEditable) { const r = document.createRange(); r.selectNodeContents(spot); r.collapse(false); const s = sel(); s.removeAllRanges(); s.addRange(r); }
+    spot?.scrollIntoView({ block: "nearest" });
+    ed.classList.toggle("is-empty", !ed.textContent.trim() && !ed.querySelector("img,hr,table,blockquote"));
+  }
+  const undo = () => { travel(true); changed(false); };
+  const redo = () => { travel(false); changed(false); };
+
+  // ---- photos: shown at once where they were added, uploaded in the background
   async function uploadFile(original) {
     const file = await shrinkImage(original);
     if (file.size > MAX_FILE_MB * 1024 * 1024) throw new Error(`${original.name} is bigger than ${MAX_FILE_MB} MB.`);
@@ -2663,26 +2863,233 @@ async function pageWrite(id) {
     if (error) throw new Error(`${file.name}: ${error.message}`);
     return { file, path, url: sb.storage.from("media").getPublicUrl(path).data.publicUrl };
   }
-  async function insertImage(f) {
-    if (!f.type.startsWith("image/")) return toast(`${f.name} is not a photo. Add other files under Attachments.`, "error");
-    $("wz-saved").textContent = `Uploading ${f.name}…`;
-    try {
-      const up = await uploadFile(f);
-      const alt = (prompt("Short description of the photo (shown to screen readers and search engines):", f.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ")) || "").trim();
-      restore();
-      exec("insertHTML", `<img src="${esc(up.url)}" alt="${esc(alt)}"><p><br></p>`);
-      $("wz-saved").textContent = "Photo added";
-      changed();
-    } catch (err) { toast(err.message, "error"); $("wz-saved").textContent = ""; }
+  let uploads = 0, upId = 0;
+  const uploaded = new Map(); // upload id → address, for undo steps taken while a photo was uploading
+  function finishUpload(fig, url) {
+    if (!fig || !url) return;
+    fig.querySelector("img").src = url;
+    delete fig.dataset.up;
   }
-  $("wz-img").addEventListener("change", async (e) => { for (const f of e.target.files) await insertImage(f); e.target.value = ""; });
-  ed.addEventListener("drop", async (e) => {
-    const files = [...(e.dataTransfer?.files || [])].filter((f) => f.type.startsWith("image/"));
-    if (!files.length) return;
+  async function addPhotos(files, place) {
+    const list = [...files].filter((f) => f.type.startsWith("image/"));
+    if (list.length < files.length) toast("Only photos can go in the text. Add other files under Attachments.", "error");
+    if (!list.length) return;
+    record();
+    const jobs = [];
+    let last = null;
+    for (const f of list) {
+      const id = `${Date.now()}-${++upId}`, blob = URL.createObjectURL(f);
+      const fig = photoBlock(blob, "", "");
+      fig.dataset.up = id;
+      if (last) last.after(fig); else place(fig);
+      last = fig;
+      jobs.push({ f, id, blob });
+    }
+    if (last.nextElementSibling === null) last.after(emptyP());
+    pick(ed.querySelector(`[data-up="${jobs[0].id}"]`));
+    uploads += jobs.length;
+    changed();
+    for (const j of jobs) {
+      const here = () => ed.querySelector(`[data-up="${j.id}"]`);
+      try {
+        const up = await uploadFile(j.f);
+        uploaded.set(j.id, up.url);
+        finishUpload(here(), up.url);
+      } catch (err) { here()?.remove(); toast(err.message, "error"); }
+      URL.revokeObjectURL(j.blob);
+      uploads--;
+      if (!ed.isConnected) return;
+      changed();
+    }
+  }
+
+  // Selected photo: its small toolbar (size, move, cover, remove)
+  let picked = null, armed = false; // armed: chosen by the writer, so Delete removes it (not one that was just added)
+  function pick(fig, byWriter = false) {
+    armed = byWriter && !!fig;
+    if (picked === fig) return;
+    if (picked) { picked.classList.remove("picked"); picked.querySelector(".phbar")?.remove(); }
+    picked = fig;
+    if (!fig) return;
+    fig.classList.add("picked");
+    const size = fig.dataset.size || "";
+    fig.insertAdjacentHTML("afterbegin", `<div class="phbar" contenteditable="false" role="toolbar" aria-label="Photo">
+      ${[["small", "Small"], ["medium", "Medium"], ["", "Full width"]].map(([v, l]) => `<button type="button" data-ph-size="${v}" class="${v === size ? "on" : ""}">${l}</button>`).join("")}
+      <span class="bsep"></span><button type="button" data-ph="up" title="Move up" aria-label="Move up">↑</button><button type="button" data-ph="down" title="Move down" aria-label="Move down">↓</button>
+      <span class="bsep"></span><button type="button" data-ph="cover" title="Show it at the top of the article instead">Make cover</button><button type="button" data-ph="remove">Remove</button></div>`);
+  }
+  ed.addEventListener("mousedown", (e) => { if (e.target.closest(".phbar")) e.preventDefault(); });
+  ed.addEventListener("click", (e) => {
+    const fig = e.target.closest("figure.ph"), b = e.target.closest(".phbar button");
+    if (!b) return pick(fig, true);
+    if (b.dataset.phSize !== undefined) {
+      setPhotoSize(fig, b.dataset.phSize);
+      fig.querySelectorAll("[data-ph-size]").forEach((x) => x.classList.toggle("on", x === b));
+    } else if (b.dataset.ph === "up" || b.dataset.ph === "down") {
+      const up = b.dataset.ph === "up";
+      let to = up ? fig.previousElementSibling : fig.nextElementSibling;
+      while (isBlankP(to)) to = up ? to.previousElementSibling : to.nextElementSibling;
+      if (!to) return;
+      if (up) to.before(fig); else to.after(fig);
+      if (!fig.nextElementSibling) fig.after(emptyP());
+      fig.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    } else if (b.dataset.ph === "remove") removePhoto(fig);
+    else if (b.dataset.ph === "cover") {
+      if (fig.dataset.up) return toast("Wait for the upload to finish first.");
+      setCover(fig.querySelector("img").src, fig.querySelector("figcaption").textContent.trim());
+      removePhoto(fig, true);
+    }
+    changed();
+  });
+  function removePhoto(fig, quiet = false) {
+    record();
+    pick(null);
+    const next = fig.nextElementSibling;
+    fig.remove();
+    if (!ed.children.length) ed.append(emptyP());
+    if (next?.isContentEditable) caretInto(next);
+    if (!quiet) toast("Photo removed. Press Ctrl+Z to bring it back.");
+    changed();
+  }
+  document.addEventListener("mousedown", function off(e) {
+    if (!ed.isConnected) return document.removeEventListener("mousedown", off);
+    if (picked && !picked.contains(e.target)) pick(null);
+  });
+  // Runs before the other key handling: captions, and Backspace next to a photo
+  ed.addEventListener("keydown", (e) => {
+    const cap = closest(/^FIGCAPTION$/);
+    if (cap) {
+      if (e.key === "Enter") {
+        e.preventDefault(); e.stopImmediatePropagation();
+        const fig = cap.parentNode;
+        if (!fig.nextElementSibling?.isContentEditable) fig.after(emptyP());
+        pick(null); ed.focus({ preventScroll: true }); caretInto(fig.nextElementSibling); changed();
+      }
+      return;
+    }
+    if (picked && armed && (e.key === "Backspace" || e.key === "Delete")) { e.preventDefault(); e.stopImmediatePropagation(); return removePhoto(picked); }
+    if (e.key === "Backspace" && sel().isCollapsed) {
+      const p = closest(/^P$/), prev = p?.parentNode === ed ? p.previousElementSibling : null;
+      if (!prev || prev.isContentEditable) return;
+      const r = document.createRange(); r.selectNodeContents(p); r.setEnd(sel().anchorNode, sel().anchorOffset);
+      if (r.toString()) return;
+      e.preventDefault(); e.stopImmediatePropagation(); // first press selects the photo, the next one removes it
+      if (prev.matches("figure.ph")) pick(prev, true);
+      else { record(); prev.remove(); changed(); }
+    } else if (picked && (e.key.length === 1 || /^(Arrow|Enter|Home|End)/.test(e.key))) pick(null);
+  });
+
+  $("wz-img").addEventListener("change", (e) => { const files = [...e.target.files]; e.target.value = ""; addPhotos(files, placeBlock); });
+
+  // ---- "+" between any two blocks, and drag & drop with a line showing where the photo will land
+  const canvas = $("wz-canvas"), plus = $("wz-plus"), line = $("wz-line");
+  const gapY = (before) => { // middle of the space above `before` (null = the end)
+    const box = canvas.getBoundingClientRect(), prev = before ? before.previousElementSibling : ed.lastElementChild;
+    const top = prev ? prev.getBoundingClientRect().bottom : ed.getBoundingClientRect().top;
+    const bottom = before ? before.getBoundingClientRect().top : top + 16;
+    return (top + bottom) / 2 - box.top;
+  };
+  const insertAt = (el, before) => { if (before) before.before(el); else ed.append(el); };
+  const blockAt = (y) => [...ed.children].find((c) => { const r = c.getBoundingClientRect(); return y < r.top + r.height / 2; }) || null;
+  let plusBefore; // undefined = hidden
+  function showPlus(before, y, atLine = false) {
+    plusBefore = before;
+    plus.hidden = false;
+    plus.classList.toggle("at-line", atLine);
+    plus.style.top = y + "px";
+  }
+  const hidePlus = () => { plus.hidden = true; plusBefore = undefined; };
+  function plusOnEmptyLine() { // also what phones use, where there is no mouse to hover
+    ed.querySelectorAll(".cur-empty").forEach((x) => x.classList.remove("cur-empty"));
+    const p = mode === "visual" && sel().isCollapsed ? closest(/^P$/) : null;
+    if (p?.parentNode !== ed || !isBlankP(p) || ed.classList.contains("is-empty")) { if (plus.classList.contains("at-line")) hidePlus(); return; }
+    p.classList.add("cur-empty");
+    const r = p.getBoundingClientRect();
+    showPlus(p, r.top + r.height / 2 - canvas.getBoundingClientRect().top, true);
+  }
+  canvas.addEventListener("mousemove", (e) => {
+    if (mode !== "visual" || !menu.hidden || e.buttons || plus.contains(e.target)) return;
+    const y = e.clientY, top = canvas.getBoundingClientRect().top;
+    for (const c of ed.children) {
+      if (c === ed.firstElementChild && isBlankP(c)) continue;
+      const g = gapY(c);
+      if (Math.abs(y - top - g) < 11) return showPlus(c, g);
+    }
+    if (!plus.classList.contains("at-line")) hidePlus();
+    plusOnEmptyLine();
+  });
+  canvas.addEventListener("mouseleave", () => { if (menu.hidden && !plus.classList.contains("at-line")) hidePlus(); });
+  plus.addEventListener("mousedown", (e) => e.preventDefault());
+  plus.addEventListener("click", () => {
+    let p = plusBefore;
+    if (!plus.classList.contains("at-line")) { p = emptyP(); p.dataset.temp = "1"; insertAt(p, plusBefore); }
+    ed.focus({ preventScroll: true });
+    caretInto(p); keep();
+    const r = plus.getBoundingClientRect();
+    hidePlus();
+    openMenu(r, p);
+  });
+
+  let dragFig = null;
+  ed.addEventListener("dragstart", (e) => {
+    dragFig = e.target.closest?.("figure.ph") || null;
+    if (dragFig) { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", ""); }
+  });
+  ed.addEventListener("dragend", () => { dragFig = null; line.hidden = true; });
+  canvas.addEventListener("dragover", (e) => {
+    if (mode !== "visual" || (!dragFig && ![...e.dataTransfer.types].includes("Files"))) return;
     e.preventDefault();
-    const pos = document.caretRangeFromPoint?.(e.clientX, e.clientY);
-    if (pos) saved = pos;
-    for (const f of files) await insertImage(f);
+    line.hidden = false;
+    line.style.top = gapY(blockAt(e.clientY)) + "px";
+  });
+  canvas.addEventListener("dragleave", (e) => { if (!canvas.contains(e.relatedTarget)) line.hidden = true; });
+  canvas.addEventListener("drop", (e) => {
+    line.hidden = true;
+    const files = [...(e.dataTransfer?.files || [])];
+    if (mode !== "visual" || (!dragFig && !files.length)) return;
+    e.preventDefault();
+    let before = blockAt(e.clientY);
+    if (dragFig) {
+      if (before !== dragFig) { record(); insertAt(dragFig, before); }
+      if (!ed.lastElementChild.isContentEditable) ed.append(emptyP());
+      dragFig = null;
+      return changed();
+    }
+    addPhotos(files, (fig) => { if (isBlankP(before)) before.replaceWith(fig); else insertAt(fig, before); afterPlace(fig); });
+  });
+
+  // ---- cover photo: shown at the top, where readers will see it (the first photo in `media`)
+  const coverOf = () => media.find(isImage);
+  function setCover(url, name = "", path) {
+    const m = String(url).match(/\/storage\/v1\/object\/public\/media\/([^?#]+)/);
+    const old = coverOf();
+    if (old) media.splice(media.indexOf(old), 1);
+    media.unshift({ type: "image", url, name, path: path || (m && decodeURIComponent(m[1])) || undefined });
+    drawMedia(); changed();
+  }
+  function drawCover() {
+    const c = coverOf();
+    $("wz-cover").innerHTML = c
+      ? `<figure class="cover"><img src="${esc(safeUrl(c.url))}" alt=""><div class="cover-btns"><button type="button" class="btn small ghost" data-cover="change">Change</button><button type="button" class="btn small ghost" data-cover="remove">Remove</button></div>
+          <input class="cover-cap" maxlength="250" aria-label="Cover caption" placeholder="Write a caption (optional)" value="${esc(c.name || "")}"></figure>`
+      : `<button type="button" class="wz-addcover" data-cover="change"><b>Add a cover photo</b><small>Shown at the top of your article and on the home page. Without one, the first photo in your text is used on the home page.</small></button>`;
+  }
+  $("wz-cover").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-cover]");
+    if (b?.dataset.cover === "change") $("wz-cover-in").click();
+    if (b?.dataset.cover === "remove") { media.splice(media.indexOf(coverOf()), 1); drawMedia(); changed(); }
+  });
+  $("wz-cover").addEventListener("input", (e) => { const c = coverOf(); if (c) { c.name = e.target.value.trim(); changed(); } });
+  $("wz-cover-in").addEventListener("change", async (e) => {
+    const f = e.target.files[0];
+    e.target.value = "";
+    if (!f) return;
+    if (!f.type.startsWith("image/")) return toast("Please choose a photo.", "error");
+    $("wz-cover").innerHTML = `<div class="wz-addcover">Uploading ${esc(f.name)}…</div>`;
+    uploads++;
+    try { const up = await uploadFile(f); setCover(up.url, "", up.path); } catch (err) { toast(err.message, "error"); }
+    uploads--;
+    drawCover();
   });
 
   // ---- paste: keep headings, lists, bold, links… from Word or web pages, drop everything else
@@ -2691,7 +3098,9 @@ async function pageWrite(id) {
     if (!cd) return;
     const imgs = [...cd.files].filter((f) => f.type.startsWith("image/"));
     e.preventDefault();
-    if (imgs.length) { keep(); for (const f of imgs) await insertImage(f); return; }
+    if (closest(/^FIGCAPTION$/)) return exec("insertText", cd.getData("text/plain").replace(/\s+/g, " "));
+    if (imgs.length) { keep(); return addPhotos(imgs, placeBlock); }
+    record();
     const html = cd.getData("text/html"), text = cd.getData("text/plain");
     if (closest(/^PRE$/)) return exec("insertText", text);
     let mdText = text;
@@ -2736,6 +3145,7 @@ async function pageWrite(id) {
   });
   ed.addEventListener("keydown", (e) => {
     const k = e.key.toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && (k === "z" || k === "y")) { e.preventDefault(); return k === "y" || e.shiftKey ? redo() : undo(); }
     if ((e.ctrlKey || e.metaKey) && k === "k") { e.preventDefault(); return openLink(); }
     if (e.key === "Enter" && !e.shiftKey) {
       const b = closest(/^(P|DIV)$/);
@@ -2800,6 +3210,8 @@ async function pageWrite(id) {
     if (b.dataset.mode === "md") { mdBox.value = htmlToMd(ed); ed.hidden = true; mdBox.hidden = false; grow(mdBox); mdBox.focus(); }
     else { setBody(mdBox.value); mdBox.hidden = true; ed.hidden = false; ed.focus(); }
     mode = b.dataset.mode;
+    ed.classList.toggle("is-empty", !ed.textContent.trim() && !ed.querySelector("img,hr,table"));
+    changed();
     document.querySelectorAll(".wz-mode button").forEach((x) => x.classList.toggle("on", x === b));
     document.querySelectorAll("#wz-tools [data-vis] button").forEach((x) => (x.disabled = mode === "md"));
     bubble.hidden = true;
@@ -2808,20 +3220,33 @@ async function pageWrite(id) {
 
   // ---- attachments
   const drawMedia = () => {
-    $("media-list").innerHTML = media.length
-      ? media.map((m, i) => `<div class="media-item"><span class="kind">${esc(m.type)}</span>
+    drawCover();
+    const cover = coverOf();
+    $("media-list").innerHTML = media.some((m) => m !== cover)
+      ? media.map((m, i) => m === cover ? "" : `<div class="media-item"><span class="kind">${esc(m.type)}</span>
           <a href="${esc(safeUrl(m.url) || "#")}" target="_blank" rel="noopener">${esc(m.name || m.url)}</a>
+          ${isImage(m) ? `<button type="button" class="linkish" data-totext="${i}">Put in text</button>` : ""}
           <button type="button" class="linkish" data-rm="${i}">Remove</button></div>`).join("")
       : `<p class="muted">Nothing attached yet.</p>`;
   };
   drawMedia();
   $("media-list").addEventListener("click", (e) => {
+    const n = e.target.dataset.totext;
+    if (n !== undefined) { // older articles kept extra photos at the end
+      const [m] = media.splice(+n, 1);
+      record();
+      placeBlock(photoBlock(m.url, m.name || "", ""));
+      drawMedia(); changed();
+      return toast("Photo placed in the text. Use ↑ ↓ or drag it to move it.");
+    }
     const i = e.target.dataset.rm;
     if (i !== undefined) { media.splice(+i, 1); drawMedia(); changed(); }
   });
   $("file").addEventListener("change", async (e) => {
     const statusEl = $("upload-status");
-    for (const original of e.target.files) {
+    const photos = [...e.target.files].filter((f) => f.type.startsWith("image/")), others = [...e.target.files].filter((f) => !photos.includes(f));
+    if (photos.length && mode === "visual") addPhotos(photos, placeBlock);
+    for (const original of mode === "visual" ? others : [...e.target.files]) {
       statusEl.textContent = `Uploading ${original.name}…`;
       try {
         const up = await uploadFile(original);
@@ -2847,6 +3272,7 @@ async function pageWrite(id) {
 
   // ---- preview, then submit / publish
   const collect = () => {
+    if (uploads) throw new Error("A photo is still uploading. Please wait a moment.");
     const category = document.querySelector("input[name=wz-cat]:checked")?.value;
     const spec = $("specialization").value;
     const payload = {
@@ -2858,7 +3284,7 @@ async function pageWrite(id) {
       media,
     };
     if (payload.title.length < 5) { titleEl.focus(); throw new Error("Please give your article a title (at least 5 characters)."); }
-    if (!["civil", "mechanical"].includes(category)) { document.querySelector(".wz-settings").scrollIntoView({ behavior: "smooth" }); throw new Error("Please choose the field (civil or mechanical) under Story settings."); }
+    if (!["civil", "mechanical"].includes(category)) { document.querySelector(".wz-side").scrollIntoView({ behavior: "smooth" }); throw new Error("Please choose the field (civil or mechanical) under Story settings."); }
     const todo = payload.body.match(/‹[^›]*›/);
     if (todo) throw new Error(`Still to fill in or delete: ${todo[0]}`);
     if (payload.body.length < 50 && !media.length) throw new Error("Please write at least a few sentences (50+ characters) or attach media.");
@@ -2872,6 +3298,7 @@ async function pageWrite(id) {
     const images = p.media.filter(isImage);
     const cover = images[0];
     const rest = p.media.filter((m) => m !== cover);
+    const hl = highlightsOf(p.body);
     const updating = id && a.status === "approved";
     const primary = admin
       ? `<button class="btn" type="button" data-go="approved">${updating ? "Update published article" : "Publish now"}</button>
@@ -2881,7 +3308,7 @@ async function pageWrite(id) {
         <span class="wz-plabel"><b>Preview</b><small>How readers will see it</small></span><span class="grow"></span>
         <button class="btn ghost" type="button" data-go="edit">← Keep editing</button>${primary}</div>`;
     $("wz-preview-pane").innerHTML = `${bar("top")}
-      <article class="read wz-pread">
+      <article class="read wide">
         <header class="read-head">
           <div class="meta">
             <span class="kindtag member">Article</span>
@@ -2897,10 +3324,16 @@ async function pageWrite(id) {
           </div>
         </header>
         ${cover ? `<figure class="cover"><img src="${esc(safeUrl(cover.url))}" alt="${esc(cover.name || p.title)}"><figcaption>${esc(cover.name || "")}</figcaption></figure>` : ""}
-        <div class="prose" dir="auto">${mdArticle(p.body)}</div>
-        ${renderMedia(rest)}
+        <div class="read-grid"><div class="read-main">
+          ${hl.length ? `<section class="highlights"><h3>Key highlights</h3><ul>${hl.map((h) => `<li dir="auto">${esc(h)}</li>`).join("")}</ul></section>` : ""}
+          <div class="prose" id="t-body" dir="auto">${mdArticle(p.body)}</div>
+          ${renderMedia(rest)}</div>
+          <aside class="read-side"><section class="side-box toc-side" id="toc-side" hidden><h4>In this article</h4><div class="toc-in"></div></section>
+            <section class="side-box"><h4>About the author</h4><div class="about-author">${avatarHtml(state.me, state.me.full_name, "lg")}<div><p><b>${esc(state.me.full_name)}</b></p>${state.me.headline ? `<p class="small">${esc(state.me.headline)}</p>` : ""}</div></div></section></aside></div>
       </article>
       ${bar("bottom")}`;
+    drawToc();
+    pick(null);
     $("wz-write").hidden = true;
     $("wz-preview-pane").hidden = false;
     $("wz-preview").hidden = true;
@@ -2945,8 +3378,9 @@ async function pageWrite(id) {
     } finally { busy = false; }
   });
 
+  record();
   if (!a.title) titleEl.focus();
-  if (!ed.textContent.trim()) ed.classList.add("is-empty");
+  if (!ed.textContent.trim() && !ed.querySelector("img")) ed.classList.add("is-empty");
 }
 
 async function pageMine() {
@@ -3952,7 +4386,7 @@ function pageTerms() {
         <tr><td>Date you accepted these terms</td><td>To keep a record of your agreement</td><td>Only the editors</td></tr>
       </table>
       <h3>What we don't do</h3>
-      <p>We don't sell or rent your data, show ads, or use tracking or advertising cookies. Your browser also keeps your draft, saved articles (if you aren't signed in) and where you stopped reading; these stay on your device. Your browser stores a sign-in token and your preferred
+      <p>We don't sell or rent your data, show ads, or use tracking or advertising cookies. Your browser also keeps your draft, copies of saved articles for offline reading and where you stopped reading; these stay on your device. Your browser stores a sign-in token and your preferred
         reading language so you stay signed in.</p>
       <h3>Services we use</h3>
       <ul>
@@ -4025,16 +4459,24 @@ const routes = [
 let pageKeys = null; // keyboard shortcuts of the current page (review mode)
 document.addEventListener("keydown", (e) => pageKeys?.(e));
 
+let routeRun = 0;
 async function router() {
+  const run = ++routeRun;
   pageKeys = null;
   const path = location.hash.replace(/^#/, "").split("?")[0];
   document.title = DEFAULT_TITLE;
   renderNav();
+  if (!online() && !/^\/(article\/|saved|terms)/.test(path) && !(path === "/write" && state.me)) return pageSaved();
   for (const [re, fn] of routes) {
     const m = path.match(re);
     if (m) {
       try { await fn(...m.slice(1)); }
-      catch (e) { console.error(e); view(`<div class="empty"><p>Something went wrong: ${esc(e.message)}</p></div>`); }
+      catch (e) {
+        if (run !== routeRun) return; // the reader already moved on to another page
+        if (online() && /fetch|network|load failed/i.test(e.message) && !(await checkNet())) return router(); // now shows what is saved on this device
+        console.error(e);
+        view(`<div class="empty"><p>Something went wrong: ${esc(e.message)}</p></div>`);
+      }
       return;
     }
   }
@@ -4052,7 +4494,15 @@ async function router() {
     if (event === "SIGNED_OUT" || event === "USER_UPDATED") setTimeout(refreshMe, 0);
   });
 
-  await refreshMe();
+  // Offline, renewing an expired sign-in would keep retrying for half a minute: don't wait for it
+  drawOnline();
+  let started = false;
+  if (online()) {
+    const me = refreshMe();
+    started = await Promise.race([me.then(() => true), new Promise((r) => setTimeout(r, 2500, false))]);
+    if (started ? state.session && !state.me : await checkNet()) { if (started) await checkNet(); else { await me; started = true; } }
+  } else refreshMe().catch(() => {});
+  if (!started) { renderNav(); savedReady = loadSaved(); }
   if (authHash) {
     history.replaceState(null, "", location.pathname + (isRecovery ? "#/reset" : "#/"));
     if (authError) toast(authError, "error");

@@ -11,3 +11,9 @@
 
 /feed.json
   Cache-Control: public, max-age=300
+
+/sw.js
+  Cache-Control: no-cache
+
+/icons/*
+  Cache-Control: public, max-age=604800

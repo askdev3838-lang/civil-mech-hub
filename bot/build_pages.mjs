@@ -106,7 +106,7 @@ const imagesOf = (a) => (a.media || []).filter((m) => m && m.type === "image" &&
 const cardImages = (a) => {
   const m = imagesOf(a);
   if (m.length || a.is_bot) return m.slice(0, 1);
-  const b = String(a.body || "").match(/!\[([^\]]*)\]\((https:[^)\s]+)\)/);
+  const b = String(a.body || "").match(/!\[([^\]]*)\]\((https:[^)\s]+)[^)]*\)/);
   return b && safeUrl(b[2]) ? [{ type: "image", url: b[2], name: b[1] }] : [];
 };
 
@@ -166,6 +166,8 @@ function formulaHtml(raw) {
   }
   return eq.join("") + (where.length ? `<dl class="fx-where">${where.join("")}</dl>` : "");
 }
+// A photo on its own line: figure with its caption and size, as in app.js
+const numberFigures = (html) => { let n = 0; return html.replace(/<figcaption>/g, () => `<figcaption><b>Figure ${++n}.</b> `); };
 function markdown(text) {
   const html = [];
   // Odd pieces are the insides of ``` code fences
@@ -181,6 +183,11 @@ function markdown(text) {
       if (!t) continue;
       const h = t.match(/^(#{1,6})\s+(.*)$/);
       if (h && !t.includes("\n")) { const n = Math.min(4, Math.max(2, h[1].length + 1)); html.push(`<h${n}>${inline(h[2])}</h${n}>`); continue; }
+      const ph = t.match(/^!\[([^\]]*)\]\((https?:[^)\s]+)(?:\s+"(small|medium)")?[^)]*\)$/);
+      if (ph && safeUrl(ph[2])) {
+        html.push(`<figure${ph[3] ? ` class="fig-${ph[3]}"` : ""}><img src="${esc(safeUrl(ph[2]))}" alt="${esc(ph[1])}" loading="lazy">${ph[1] ? `<figcaption>${esc(ph[1])}</figcaption>` : ""}</figure>`);
+        continue;
+      }
       const lines = t.split("\n");
       if (/^(-{3,}|\*{3,}|_{3,})$/.test(t)) { html.push("<hr>"); continue; }
       if (lines.length >= 2 && lines.every((l) => /^\s*\|.*\|\s*$/.test(l)) && /^\s*\|[\s:|-]+\|\s*$/.test(lines[1])) {
@@ -359,7 +366,7 @@ function articlePage(a, related) {
       <div class="read-grid">
         <div class="read-main">
           ${highlights.length ? `<section class="highlights"><h3>Key highlights</h3><ul>${highlights.map((h) => `<li dir="auto">${esc(h)}</li>`).join("")}</ul></section>` : ""}
-          <div class="prose" dir="auto">${markdown(pv.text)}</div>
+          <div class="prose${a.is_bot ? " dropcap" : ""}" dir="auto">${numberFigures(markdown(pv.text))}</div>
           ${pv.cut ? `<div class="gate-fade"></div>
           <div class="gate-box members-only">
             <h3>Keep reading for free</h3>
