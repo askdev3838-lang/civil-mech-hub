@@ -1,7 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://coreengineerslab.com/</loc><lastmod>2026-12-23</lastmod></url>
-  <url><loc>https://coreengineerslab.com/a/</loc><lastmod>2026-12-23</lastmod></url>
+  <url><loc>https://coreengineerslab.com/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://coreengineerslab.com/a/</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://coreengineerslab.com/a/396-experimental-and-numerical-investigation-on-shear-behavior-of-cast-in</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://coreengineerslab.com/a/397-basalt-fibres-in-geotechnical-engineering-a-state-of-the-art-review-on</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://coreengineerslab.com/a/398-fatigue-life-prediction-of-steel-trestle-bridges-under-heavy-truck</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://coreengineerslab.com/a/399-epr-study-of-the-early-stage-of-thermal-hardening-of-powder-coatings</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://coreengineerslab.com/a/400-direct-microwave-silicon-carbide-susceptor-or-resistive-heating-of-low</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://coreengineerslab.com/a/401-structural-design-and-coordinated-control-of-moving-supports-for</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://coreengineerslab.com/a/402-effects-of-staggered-spur-dike-arrangements-on-hydrodynamic-structures</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://coreengineerslab.com/a/403-mining-induced-groundwater-hydrochemical-evolution-and-solute</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://coreengineerslab.com/a/404-experimental-characterization-and-inverse-constitutive-calibration-of</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://coreengineerslab.com/a/405-effect-of-the-number-of-blade-type-turbulators-on-the-thermo-hydraulic</loc><lastmod>2026-12-25</lastmod></url>
   <url><loc>https://coreengineerslab.com/a/387-coupled-ionic-electronic-finite-element-modeling-of-piezoresistivity</loc><lastmod>2026-12-23</lastmod></url>
   <url><loc>https://coreengineerslab.com/a/389-neural-sliding-mode-pid-anti-swing-control-for-an-underactuated-3-d</loc><lastmod>2026-12-23</lastmod></url>
   <url><loc>https://coreengineerslab.com/a/390-a-modular-perception-based-control-framework-for-a-fully-autonomous</loc><lastmod>2026-12-23</lastmod></url>
@@ -18,15 +28,17 @@
   <url><loc>https://coreengineerslab.com/a/383-design-and-experimental-testing-of-a-3d-printed-counterflow-heat</loc><lastmod>2026-12-22</lastmod></url>
   <url><loc>https://coreengineerslab.com/a/384-wire-arc-additive-manufacturing-of-a-high-sc-zr-al-li-alloy</loc><lastmod>2026-12-22</lastmod></url>
   <url><loc>https://coreengineerslab.com/a/385-beyond-peak-load-agreement-effects-of-element-formulation-and-tension</loc><lastmod>2026-12-22</lastmod></url>
-  <url><loc>https://coreengineerslab.com/topics/civil-engineering</loc><lastmod>2026-12-23</lastmod></url>
-  <url><loc>https://coreengineerslab.com/topics/structural-engineering</loc><lastmod>2026-12-22</lastmod></url>
-  <url><loc>https://coreengineerslab.com/topics/geotechnical-engineering</loc><lastmod>2026-12-22</lastmod></url>
+  <url><loc>https://coreengineerslab.com/topics/civil-engineering</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://coreengineerslab.com/topics/structural-engineering</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://coreengineerslab.com/topics/geotechnical-engineering</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://coreengineerslab.com/topics/water-resources-engineering</loc><lastmod>2026-12-25</lastmod></url>
   <url><loc>https://coreengineerslab.com/topics/concrete-and-building-materials</loc><lastmod>2026-12-23</lastmod></url>
   <url><loc>https://coreengineerslab.com/topics/earthquake-engineering</loc><lastmod>2026-12-22</lastmod></url>
-  <url><loc>https://coreengineerslab.com/topics/mechanical-engineering</loc><lastmod>2026-12-23</lastmod></url>
-  <url><loc>https://coreengineerslab.com/topics/thermal-engineering</loc><lastmod>2026-12-23</lastmod></url>
+  <url><loc>https://coreengineerslab.com/topics/mechanical-engineering</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://coreengineerslab.com/topics/thermal-engineering</loc><lastmod>2026-12-25</lastmod></url>
   <url><loc>https://coreengineerslab.com/topics/design-engineering</loc><lastmod>2026-12-22</lastmod></url>
+  <url><loc>https://coreengineerslab.com/topics/manufacturing-and-production</loc><lastmod>2026-12-25</lastmod></url>
   <url><loc>https://coreengineerslab.com/topics/mechatronics-and-robotics</loc><lastmod>2026-12-23</lastmod></url>
-  <url><loc>https://coreengineerslab.com/topics/fluid-mechanics-and-hydraulics</loc><lastmod>2026-12-23</lastmod></url>
-  <url><loc>https://coreengineerslab.com/topics/materials-and-metallurgy</loc><lastmod>2026-12-23</lastmod></url>
+  <url><loc>https://coreengineerslab.com/topics/fluid-mechanics-and-hydraulics</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://coreengineerslab.com/topics/materials-and-metallurgy</loc><lastmod>2026-12-25</lastmod></url>
 </urlset>

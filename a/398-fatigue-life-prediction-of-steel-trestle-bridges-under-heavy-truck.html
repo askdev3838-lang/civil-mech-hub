@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fatigue Life Prediction of Steel Trestle Bridges Under Heavy Truck Loading via Physics-Informed Neural Networks | CoreEngineers</title>
+  <meta name="description" content="Fatigue life was estimated for welded details in the steel construction trestle at the Songhua River Grand Bridge. We modeled traffic from 2000 truck…">
+  <link rel="canonical" href="https://coreengineerslab.com/a/398-fatigue-life-prediction-of-steel-trestle-bridges-under-heavy-truck">
+  <meta property="og:site_name" content="CoreEngineers">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Fatigue Life Prediction of Steel Trestle Bridges Under Heavy Truck Loading via Physics-Informed Neural Networks | CoreEngineers">
+  <meta property="og:description" content="Fatigue life was estimated for welded details in the steel construction trestle at the Songhua River Grand Bridge. We modeled traffic from 2000 truck…">
+  <meta property="og:url" content="https://coreengineerslab.com/a/398-fatigue-life-prediction-of-steel-trestle-bridges-under-heavy-truck">
+  <meta property="og:image" content="https://mdpi-res.com/buildings/buildings-17-00066/article_deploy/html/images/buildings-17-00066-g001.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Poppins:wght@500;600;700;800&display=swap">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <script src="../theme.js"></script>
+  <link rel="stylesheet" href="../styles.css">
+  <script type="application/ld+json">[{"@context":"https://schema.org","@type":"ScholarlyArticle","headline":"Fatigue Life Prediction of Steel Trestle Bridges Under Heavy Truck Loading via Physics-Informed Neural…","description":"Fatigue life was estimated for welded details in the steel construction trestle at the Songhua River Grand Bridge. We modeled traffic from 2000 truck…","datePublished":"2026-12-25T08:03:14.680224+00:00","dateModified":"2026-12-25T08:03:14.680224+00:00","mainEntityOfPage":"https://coreengineerslab.com/a/398-fatigue-life-prediction-of-steel-trestle-bridges-under-heavy-truck","articleSection":"Structural Engineering","author":[{"@type":"Person","name":"An Cao"},{"@type":"Person","name":"Jiajin Zhang"},{"@type":"Person","name":"Keshuai Tan"},{"@type":"Person","name":"Kui Wang"},{"@type":"Person","name":"Baochun Wang"},{"@type":"Person","name":"Yida Zhao"},{"@type":"Person","name":"Qingfei Gao"}],"image":["https://mdpi-res.com/buildings/buildings-17-00066/article_deploy/html/images/buildings-17-00066-g001.png"],"publisher":{"@type":"Organization","name":"CoreEngineers","url":"https://coreengineerslab.com/"},"isBasedOn":"https://www.mdpi.com/2075-5309/17/1/66","isAccessibleForFree":false,"hasPart":{"@type":"WebPageElement","isAccessibleForFree":false,"cssSelector":".members-only"}},{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"CoreEngineers","item":"https://coreengineerslab.com/"},{"@type":"ListItem","position":2,"name":"Civil Engineering","item":"https://coreengineerslab.com/topics/civil-engineering"},{"@type":"ListItem","position":3,"name":"Structural Engineering","item":"https://coreengineerslab.com/topics/structural-engineering"}]}]</script>
+</head>
+<body class="static">
+  <header class="site-header">
+    <div class="header-row">
+      <a href="../" class="brand"><img class="logo" src="../favicon.svg" alt="" width="34" height="34"><span id="site-name">CoreEngineers</span></a>
+      <nav class="nav">
+        <a href="../a/">All articles</a>
+        <a href="../#/login">Sign in</a>
+        <a class="btn small" href="../#/register">Join free</a>
+      </nav>
+    </div>
+  </header>
+  <main class="wrap">
+<nav class="crumbs" aria-label="Breadcrumb"><a href="../">CoreEngineers</a> › <a href="../topics/civil-engineering">Civil Engineering</a> › <a href="../topics/structural-engineering">Structural Engineering</a></nav>
+    <article class="read wide">
+      <header class="read-head">
+        <div class="meta"><span class="kindtag research">Research paper</span><span class="tag civil">Civil Engineering</span>
+          <span class="spec">Structural Engineering</span></div>
+        <h1 dir="auto">Fatigue Life Prediction of Steel Trestle Bridges Under Heavy Truck Loading via Physics-Informed Neural Networks</h1>
+        
+        <div class="byline"><div>
+          <div class="name">MDPI open-access journals</div>
+          <div class="sub">By An Cao, Jiajin Zhang, Keshuai Tan, Kui Wang, Baochun Wang, Yida Zhao, Qingfei Gao<br>Research paper · Structural Engineering · 10 min read · <time datetime="2026-12-25T08:03:14.680224+00:00">25 December 2026</time></div>
+        </div></div>
+      </header>
+      <figure class="cover"><img src="https://mdpi-res.com/buildings/buildings-17-00066/article_deploy/html/images/buildings-17-00066-g001.png" alt="Figure 1. Flowchart of a five-stage process: Truck Load Modeling, FE Model Updating, PINN Damage Modeling, Crack Life Prediction, and Life &amp; Risk Assessment. (from the paper in Buildings, CC BY 4.0)" referrerpolicy="no-referrer"><figcaption>Figure 1. Flowchart of a five-stage process: Truck Load Modeling, FE Model Updating, PINN Damage Modeling, Crack Life Prediction, and Life &amp; Risk Assessment. (from the paper in Buildings, CC BY 4.0)</figcaption></figure>
+      <div class="read-grid">
+        <div class="read-main">
+          <section class="highlights"><h3>Key highlights</h3><ul><li dir="auto">With cubic damage equivalence, varying tail models and thresholds (85th–95th percentiles) changed the governing life by &lt;0.4%.</li><li dir="auto">For 300 held-out numerical samples, the PINN reduced the root mean square errors in continuum damage and effective stress intensity factor range by 35.9% and 32.2%, respectively, versus a multilayer perceptron of identical architecture.</li><li dir="auto">On 300 held-out numerical samples, the PINN reduced the RMSEs for continuum damage and effective stress intensity factor range by 35.9% and 32.2%, respectively, relative to the MLP of the same architecture.</li><li dir="auto">The resulting lives were 2.04–2.26 times the FAT80 estimates.</li></ul></section>
+          <div class="prose dropcap" dir="auto"><p>### Abstract<br>Fatigue life was estimated for welded details in the steel construction trestle at the Songhua River Grand Bridge. We modeled traffic from 2000 truck crossings, updated a finite element model using measured strain, displacement, and acceleration, and combined a physics-informed neural network (PINN) with multistage crack growth analysis. A generalized Pareto distribution described the upper tail. With cubic damage equivalence, varying tail models and thresholds (85th–95th percentiles) changed the governing life by &lt;0.4%. At 20 km/h (excluded from calibration), six channels’ relative peak errors fell from 10.18–19.53% to 0.25–2.11%. For 300 held-out numerical samples, the PINN reduced the root mean square errors in continuum damage and effective stress intensity factor range by 35.9% and 32.2%, respectively, versus a multilayer perceptron of identical architecture. Mean absolute percentage life error was 4.45% in six independent welded-joint tests. Coupling damage to crack growth shortened the predicted lives by 32.70–51.81% at four hotspots. Diagonal weld toe H1 at support P1 had the shortest life of 833,325 equivalent cycles (492.5 days at 1692 cycles/day). Planned earth haulage (62–78 days) consumed 12.6–15.8% of this life. At maximum planned volume, the baseline lognormal failure probability was 2.99 × 10−5. Cumulative loading across projects warrants retaining component load histories for reuse assessments.</p>
+<h3>From the paper</h3>
+<h3>Introduction</h3>
+<p>Steel trestles provide temporary access for bridge construction and earthmoving operations. Repeated heavy truck passages can initiate and propagate fatigue cracks at local stress concentrations in welded details. Using three-dimensional vehicle–bridge interaction analysis, Wang et al. showed that vehicle overloading and changes in deck condition can substantially affect fatigue damage in steel bridges. For construction trestles, gross vehicle weight, axle-load configuration, vehicle speed, and deck roughness jointly determine the stress histories at welded details.</p>
+<p>Analysis of local stresses in engineering structures requires the actual structural details and boundary conditions. Tahmasebinia et al. integrated structural analysis with architectural design for steel–glass structures. Ye et al. investigated local buckling in welded stainless steel I-beams with perforated webs through experiments and numerical simulations. For steel trestles carrying heavy trucks, local fatigue analysis also requires the global dynamic response to construction traffic to be transferred to the welded details.</p>
+<p>Bridge fatigue analysis relies on accurate estimates of vehicle loads and the stress histories they produce. Laman and Nowak built fatigue load models for steel girder bridges from weigh-in-motion data and found that vehicle loading varied by site and that stress spectra differed among girders. Feng et al. derived regional fatigue load spectra from weigh-in-motion measurements, illustrating the importance of accounting for the mix of vehicles on a given route. Liu et al. incorporated traffic variability into fatigue reliability analysis of orthotropic steel decks through a stochastic load model. O’Brien et al. reviewed probabilistic methods for estimating bridge traffic load effects, including methods for characterizing infrequent, high-amplitude loads. A fatigue load spectrum for a steel trestle needs to represent both the stress cycles from routine traffic and the probability of high-amplitude events.</p>
+<p>Stress–life (S–N) curves and Miner’s linear cumulative damage rule are widely used in engineering fatigue analysis. Linear damage accumulation can miss the effects of load sequence and interactions between stress levels. In their review of cumulative fatigue damage theories, Fatemi and Yang identified load history, damage nonlinearity, and changes in material state as factors affecting life prediction. The Paris–Erdogan crack-growth law underpins many fracture mechanics approaches to fatigue and is generally applied to stable crack growth. Suresh and Ritchie showed that short and long cracks grow differently and are governed by different mechanisms. A single stable-growth law thus has limited applicability from initiation to unstable fracture. For high-impact loading, the analysis needs to account for changes in local damage and crack-growth conditions and define how the stage-specific life models are linked.</p>
+<p>Structural health monitoring provides field measurements for characterizing load responses and updating fatigue models. Farrar and Worden outlined a framework for identifying damage from measured responses and related changes in structural condition to features extracted from monitoring data. Simoen et al. examined the effects of measurement noise, parameter uncertainty, and model error on model updating and highlighted the need to account for uncertainty during calibration. Deng et al. used long-term strain measurements to assess the time-dependent fatigue reliability of welded details in orthotropic steel decks. Stress estimates informed by monitoring can better represent how structures respond to loads in service. Material properties, connection conditions, and support conditions remain uncertain in steel trestles. Updating model parameters with strain, displacement, and acceleration data allows stress histories at critical locations to be estimated for fatigue life prediction.</p>
+<p>Surrogate models can reduce the cost of assessments that require repeated structural response calculations. Yan et al. combined machine learning with probabilistic analysis to investigate fatigue failure under overloaded vehicles. Calò et al. combined machine learning with structural classification to develop fragility surrogates for bridge portfolios exposed to traffic and earthquakes. Bruno et al. combined reduced-order modeling and deep reinforcement learning to reduce the cost of repeated high-fidelity analyses during finite element model updating. In heavy haul operations, high-amplitude impacts are infrequent, and complete records of damage evolution are difficult to obtain. …</p></div>
+          <div class="gate-fade"></div>
+          <div class="gate-box members-only">
+            <h3>Keep reading for free</h3>
+            <p>Join CoreEngineers to read the full article, see all photos, comment and translate it into your language.</p>
+            <a class="btn big" href="../#/register">Join free</a> <a class="btn big ghost" href="../#/article/398">Sign in &amp; read</a>
+          </div>
+          
+          
+        </div>
+        <aside class="read-side">
+          <section class="side-box"><h4>About this paper</h4><p><b>Authors</b><br>An Cao, Jiajin Zhang, Keshuai Tan, Kui Wang, Baochun Wang, Yida Zhao, Qingfei Gao</p><p class="muted small">Summary of an open-access paper, shared with credit to its authors.</p></section>
+          <section class="side-box"><h4>Article info</h4><dl class="facts"><dt>Type</dt><dd>Research paper</dd><dt>Field</dt><dd>Civil Engineering</dd><dt>Topic</dt><dd>Structural Engineering</dd><dt>Published</dt><dd><time datetime="2026-12-25T08:03:14.680224+00:00">25 December 2026</time></dd><dt>Reading time</dt><dd>10 min</dd><dt>Source</dt><dd>MDPI open-access journals</dd><dt>Journal</dt><dd>Buildings</dd><dt>Licence</dt><dd><a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></dd></dl></section>
+        </aside>
+      </div>
+    </article>
+    <section class="related"><h3 class="ornament">Related reading</h3>
+      <div class="related-grid"><article class="card has-thumb">
+      <a class="thumb" href="../a/396-experimental-and-numerical-investigation-on-shear-behavior-of-cast-in" tabindex="-1" aria-hidden="true"><img src="https://mdpi-res.com/buildings/buildings-17-00074/article_deploy/html/images/buildings-17-00074-g001.png" alt="" loading="lazy" referrerpolicy="no-referrer"></a>
+      <div class="who"><span>MDPI open-access journals</span></div>
+      <h2 dir="auto"><a href="../a/396-experimental-and-numerical-investigation-on-shear-behavior-of-cast-in">Experimental and Numerical Investigation on Shear Behavior of Cast-in-Place HSS-UHPC Composite Beams</a></h2>
+      <p dir="auto">This study investigates the shear behavior of cast-in-place high-strength steel (HSS)-ultra-high-performance concrete (UHPC) composite beams with perfobond rib (PBL) connectors. Five Q690 HSS-UHPC composite beams were prepared and tested to examine the influences of UHPC slab…</p>
+      <div class="foot"><span class="kindtag research">Research paper</span><span class="tag civil">Civil Engineering</span>
+        <span>Structural Engineering</span><time datetime="2026-12-25T08:03:14.680224+00:00">25 December 2026</time></div>
+    </article><article class="card has-thumb">
+      <a class="thumb" href="../a/385-beyond-peak-load-agreement-effects-of-element-formulation-and-tension" tabindex="-1" aria-hidden="true"><img src="https://mdpi-res.com/buildings/buildings-16-05118/article_deploy/html/images/buildings-16-05118-g001.png" alt="" loading="lazy" referrerpolicy="no-referrer"></a>
+      <div class="who"><span>MDPI open-access journals</span></div>
+      <h2 dir="auto"><a href="../a/385-beyond-peak-load-agreement-effects-of-element-formulation-and-tension">Beyond Peak-Load Agreement: Effects of Element Formulation and Tension Input on Finite Element Models of UHPC Deep Beams</a></h2>
+      <p dir="auto">Finite element models of ultra-high-performance concrete (UHPC) deep beams are usually judged by peak load alone. A 2 × 2 design—layered shell versus solid elements, each with two tension inputs—was applied to four deep beams from one test programme, and the final solid model…</p>
+      <div class="foot"><span class="kindtag research">Research paper</span><span class="tag civil">Civil Engineering</span>
+        <span>Structural Engineering</span><time datetime="2026-12-22T13:58:48.632804+00:00">22 December 2026</time></div>
+    </article><article class="card has-thumb">
+      <a class="thumb" href="../a/397-basalt-fibres-in-geotechnical-engineering-a-state-of-the-art-review-on" tabindex="-1" aria-hidden="true"><img src="https://mdpi-res.com/buildings/buildings-17-00069/article_deploy/html/images/buildings-17-00069-g001.png" alt="" loading="lazy" referrerpolicy="no-referrer"></a>
+      <div class="who"><span>MDPI open-access journals</span></div>
+      <h2 dir="auto"><a href="../a/397-basalt-fibres-in-geotechnical-engineering-a-state-of-the-art-review-on">Basalt Fibres in Geotechnical Engineering: A State-of-the-Art Review on Interfacial Mechanics and Environmental Durability of Fibre-Reinforced Soils, BFRP Anchors and Basalt Fibre Shotcrete</a></h2>
+      <p dir="auto">Basalt fibre (BF) offers tensile strength comparable to that of the standard carbon-fibre grade (3200–4840 vs. about 3500 MPa) at roughly one-tenth of the material cost, but its elastic modulus (80–90 GPa) is about three times lower than that of carbon fibre. The widely…</p>
+      <div class="foot"><span class="kindtag research">Research paper</span><span class="tag civil">Civil Engineering</span>
+        <span>Geotechnical Engineering</span><time datetime="2026-12-25T08:03:14.680224+00:00">25 December 2026</time></div>
+    </article><article class="card">
+      
+      <div class="who"><span>MDPI open-access journals</span></div>
+      <h2 dir="auto"><a href="../a/402-effects-of-staggered-spur-dike-arrangements-on-hydrodynamic-structures">Effects of Staggered Spur Dike Arrangements on Hydrodynamic Structures and Sediment Deposition in a 180° Bend</a></h2>
+      <p dir="auto">To investigate the effects of different spur dike arrangements on hydrodynamic structures and sediment transport in sharply curved channels, a 180° bend was selected as the study domain. Three spur dike deflection angles (upstream-oriented, perpendicular, and…</p>
+      <div class="foot"><span class="kindtag research">Research paper</span><span class="tag civil">Civil Engineering</span>
+        <span>Water Resources Engineering</span><time datetime="2026-12-25T08:03:14.680224+00:00">25 December 2026</time></div>
+    </article><article class="card">
+      
+      <div class="who"><span>MDPI open-access journals</span></div>
+      <h2 dir="auto"><a href="../a/403-mining-induced-groundwater-hydrochemical-evolution-and-solute">Mining-Induced Groundwater Hydrochemical Evolution and Solute Transport in a High-Salinity Coal Mining Area: Insights from Geochemical Analysis and Numerical Modelling</a></h2>
+      <p dir="auto">Groundwater in high-salinity coal mining areas often exhibits excessive ion concentrations and complex hydrochemical evolution due to the interacting effects of evaporative concentration and intensive mining. To investigate this, we conducted a study on a high-salinity coal…</p>
+      <div class="foot"><span class="kindtag research">Research paper</span><span class="tag civil">Civil Engineering</span>
+        <span>Water Resources Engineering</span><time datetime="2026-12-25T08:03:14.680224+00:00">25 December 2026</time></div>
+    </article></div></section>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">CoreEngineers · Civil &amp; mechanical engineering research, R&amp;D and ideas ·
+      <a href="../a/">All articles</a> · <a href="../#/terms">Terms</a> · <a href="../#/terms?s=privacy">Privacy</a> · <button type="button" class="theme-link" data-theme-toggle><span class="when-light">Dark mode</span><span class="when-dark">Light mode</span></button></div>
+  </footer>
+</body>
+</html>
