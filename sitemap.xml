@@ -1,7 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://coreengineerslab.com/</loc><lastmod>2026-12-27</lastmod></url>
-  <url><loc>https://coreengineerslab.com/a/</loc><lastmod>2026-12-27</lastmod></url>
+  <url><loc>https://coreengineerslab.com/</loc><lastmod>2026-12-29</lastmod></url>
+  <url><loc>https://coreengineerslab.com/a/</loc><lastmod>2026-12-29</lastmod></url>
+  <url><loc>https://coreengineerslab.com/a/416-shear-strength-prediction-model-for-rc-slender-beams-with-shear</loc><lastmod>2026-12-29</lastmod></url>
+  <url><loc>https://coreengineerslab.com/a/417-full-scale-typhoon-monitoring-and-pressure-model-based-load</loc><lastmod>2026-12-29</lastmod></url>
+  <url><loc>https://coreengineerslab.com/a/419-build-height-dependent-strengthening-in-l-pbf-alsi10mg-a-cell-based</loc><lastmod>2026-12-29</lastmod></url>
+  <url><loc>https://coreengineerslab.com/a/420-effects-of-scanning-strategy-and-speed-on-the-densification-and</loc><lastmod>2026-12-29</lastmod></url>
+  <url><loc>https://coreengineerslab.com/a/421-an-l-ded-melt-pool-image-segmentation-method-based-on-learnable</loc><lastmod>2026-12-29</lastmod></url>
+  <url><loc>https://coreengineerslab.com/a/422-the-effect-of-rapid-solidification-on-the-structure-electrochemical</loc><lastmod>2026-12-29</lastmod></url>
+  <url><loc>https://coreengineerslab.com/a/423-underwater-sound-absorbing-metastructures-material-functions-design</loc><lastmod>2026-12-29</lastmod></url>
+  <url><loc>https://coreengineerslab.com/a/424-dynamic-thermodynamic-modeling-and-operating-characteristics-of-a</loc><lastmod>2026-12-29</lastmod></url>
+  <url><loc>https://coreengineerslab.com/a/425-comparing-solar-thermal-collectors-under-parameter-and-operating</loc><lastmod>2026-12-29</lastmod></url>
   <url><loc>https://coreengineerslab.com/a/406-arch-based-seismic-hysteretic-systems-for-precast-buildings-shape</loc><lastmod>2026-12-27</lastmod></url>
   <url><loc>https://coreengineerslab.com/a/407-optimum-design-and-robustness-assessment-of-torsionally-irregular</loc><lastmod>2026-12-27</lastmod></url>
   <url><loc>https://coreengineerslab.com/a/408-applied-element-modelling-of-a-full-scale-ageing-prestressed-concrete</loc><lastmod>2026-12-27</lastmod></url>
@@ -36,17 +45,17 @@
   <url><loc>https://coreengineerslab.com/a/383-design-and-experimental-testing-of-a-3d-printed-counterflow-heat</loc><lastmod>2026-12-22</lastmod></url>
   <url><loc>https://coreengineerslab.com/a/384-wire-arc-additive-manufacturing-of-a-high-sc-zr-al-li-alloy</loc><lastmod>2026-12-22</lastmod></url>
   <url><loc>https://coreengineerslab.com/a/385-beyond-peak-load-agreement-effects-of-element-formulation-and-tension</loc><lastmod>2026-12-22</lastmod></url>
-  <url><loc>https://coreengineerslab.com/topics/civil-engineering</loc><lastmod>2026-12-27</lastmod></url>
+  <url><loc>https://coreengineerslab.com/topics/civil-engineering</loc><lastmod>2026-12-29</lastmod></url>
   <url><loc>https://coreengineerslab.com/topics/structural-engineering</loc><lastmod>2026-12-27</lastmod></url>
   <url><loc>https://coreengineerslab.com/topics/geotechnical-engineering</loc><lastmod>2026-12-25</lastmod></url>
   <url><loc>https://coreengineerslab.com/topics/water-resources-engineering</loc><lastmod>2026-12-25</lastmod></url>
-  <url><loc>https://coreengineerslab.com/topics/concrete-and-building-materials</loc><lastmod>2026-12-27</lastmod></url>
+  <url><loc>https://coreengineerslab.com/topics/concrete-and-building-materials</loc><lastmod>2026-12-29</lastmod></url>
   <url><loc>https://coreengineerslab.com/topics/earthquake-engineering</loc><lastmod>2026-12-27</lastmod></url>
-  <url><loc>https://coreengineerslab.com/topics/mechanical-engineering</loc><lastmod>2026-12-27</lastmod></url>
-  <url><loc>https://coreengineerslab.com/topics/thermal-engineering</loc><lastmod>2026-12-27</lastmod></url>
-  <url><loc>https://coreengineerslab.com/topics/design-engineering</loc><lastmod>2026-12-27</lastmod></url>
-  <url><loc>https://coreengineerslab.com/topics/manufacturing-and-production</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://coreengineerslab.com/topics/mechanical-engineering</loc><lastmod>2026-12-29</lastmod></url>
+  <url><loc>https://coreengineerslab.com/topics/thermal-engineering</loc><lastmod>2026-12-29</lastmod></url>
+  <url><loc>https://coreengineerslab.com/topics/design-engineering</loc><lastmod>2026-12-29</lastmod></url>
+  <url><loc>https://coreengineerslab.com/topics/manufacturing-and-production</loc><lastmod>2026-12-29</lastmod></url>
   <url><loc>https://coreengineerslab.com/topics/mechatronics-and-robotics</loc><lastmod>2026-12-23</lastmod></url>
   <url><loc>https://coreengineerslab.com/topics/fluid-mechanics-and-hydraulics</loc><lastmod>2026-12-27</lastmod></url>
-  <url><loc>https://coreengineerslab.com/topics/materials-and-metallurgy</loc><lastmod>2026-12-25</lastmod></url>
+  <url><loc>https://coreengineerslab.com/topics/materials-and-metallurgy</loc><lastmod>2026-12-29</lastmod></url>
 </urlset>
