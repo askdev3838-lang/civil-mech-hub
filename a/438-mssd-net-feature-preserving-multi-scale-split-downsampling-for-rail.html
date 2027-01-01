@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MSSD-Net: Feature-Preserving Multi-Scale Split Downsampling for Rail Surface and Fastener Defect Detection | CoreEngineers</title>
+  <meta name="description" content="Non contact sensing is gradually replacing manual patrols in railway infrastructure health monitoring. Automated visual inspection using vehicle mounted…">
+  <link rel="canonical" href="https://coreengineerslab.com/a/438-mssd-net-feature-preserving-multi-scale-split-downsampling-for-rail">
+  <meta property="og:site_name" content="CoreEngineers">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="MSSD-Net: Feature-Preserving Multi-Scale Split Downsampling for Rail Surface and Fastener Defect Detection | CoreEngineers">
+  <meta property="og:description" content="Non contact sensing is gradually replacing manual patrols in railway infrastructure health monitoring. Automated visual inspection using vehicle mounted…">
+  <meta property="og:url" content="https://coreengineerslab.com/a/438-mssd-net-feature-preserving-multi-scale-split-downsampling-for-rail">
+  <meta name="twitter:card" content="summary">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Poppins:wght@500;600;700;800&display=swap">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <script src="../theme.js"></script>
+  <link rel="stylesheet" href="../styles.css">
+  <script type="application/ld+json">[{"@context":"https://schema.org","@type":"ScholarlyArticle","headline":"MSSD-Net: Feature-Preserving Multi-Scale Split Downsampling for Rail Surface and Fastener Defect Detection","description":"Non contact sensing is gradually replacing manual patrols in railway infrastructure health monitoring. Automated visual inspection using vehicle mounted…","datePublished":"2027-01-01T08:53:20.152072+00:00","dateModified":"2027-01-01T08:53:20.152072+00:00","mainEntityOfPage":"https://coreengineerslab.com/a/438-mssd-net-feature-preserving-multi-scale-split-downsampling-for-rail","articleSection":"Transportation Engineering","author":[{"@type":"Person","name":"Peihong Chen"},{"@type":"Person","name":"Mingyang Lv"},{"@type":"Person","name":"Shaobing Wu"}],"publisher":{"@type":"Organization","name":"CoreEngineers","url":"https://coreengineerslab.com/"},"isBasedOn":"https://www.mdpi.com/2412-3811/12/1/17","isAccessibleForFree":false,"hasPart":{"@type":"WebPageElement","isAccessibleForFree":false,"cssSelector":".members-only"}},{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"CoreEngineers","item":"https://coreengineerslab.com/"},{"@type":"ListItem","position":2,"name":"Civil Engineering","item":"https://coreengineerslab.com/topics/civil-engineering"},{"@type":"ListItem","position":3,"name":"Transportation Engineering","item":"https://coreengineerslab.com/topics/transportation-engineering"}]}]</script>
+</head>
+<body class="static">
+  <header class="site-header">
+    <div class="header-row">
+      <a href="../" class="brand"><img class="logo" src="../favicon.svg" alt="" width="34" height="34"><span id="site-name">CoreEngineers</span></a>
+      <nav class="nav">
+        <a href="../a/">All articles</a>
+        <a href="../#/login">Sign in</a>
+        <a class="btn small" href="../#/register">Join free</a>
+      </nav>
+    </div>
+  </header>
+  <main class="wrap">
+<nav class="crumbs" aria-label="Breadcrumb"><a href="../">CoreEngineers</a> › <a href="../topics/civil-engineering">Civil Engineering</a> › <a href="../topics/transportation-engineering">Transportation Engineering</a></nav>
+    <article class="read wide">
+      <header class="read-head">
+        <div class="meta"><span class="kindtag research">Research paper</span><span class="tag civil">Civil Engineering</span>
+          <span class="spec">Transportation Engineering</span></div>
+        <h1 dir="auto">MSSD-Net: Feature-Preserving Multi-Scale Split Downsampling for Rail Surface and Fastener Defect Detection</h1>
+        
+        <div class="byline"><div>
+          <div class="name">MDPI open-access journals</div>
+          <div class="sub">By Peihong Chen, Mingyang Lv, Shaobing Wu<br>Research paper · Transportation Engineering · 1 min read · <time datetime="2027-01-01T08:53:20.152072+00:00">1 January 2027</time></div>
+        </div></div>
+      </header>
+      
+      <div class="read-grid">
+        <div class="read-main">
+          <section class="highlights"><h3>Key highlights</h3><ul><li dir="auto">Applying stride-2 downsampling directly attenuates the high-frequency edge information that separates defects from the background, and subsequent feature fusion cannot recover lost details.</li><li dir="auto">On a four-class rail surface and fastener defect dataset, MSSD-Net with offline super-resolution achieves five-seed means of 95.5% mean average precision at an intersection-over-union (IoU) threshold of 0.80 (mAP80) and 83.1% mAP50:95.</li><li dir="auto">When super-resolution preprocessing is replaced by standard bilinear interpolation, MSSD-Net still ranks first in mAP80 (91.4%) and mAP50:95 (79.9%) among the nine compared Small-scale detectors.</li><li dir="auto">In controlled stem comparisons over three matched random seeds, MSSD achieves the highest mAP80 of 95.9% when super-resolution is applied, whereas without super-resolution alternative stems such as Wavelet and ADown yield slightly higher mAP80.</li></ul></section>
+          <div class="prose dropcap" dir="auto"><p>### Abstract<br>Non-contact sensing is gradually replacing manual patrols in railway infrastructure health monitoring. Automated visual inspection using vehicle-mounted cameras offers a direct approach, acquiring images of the rail track and fastening assemblies without physical contact and identifying defects automatically. Safety-critical defects such as rail squats, wheel burns and missing fasteners rely on fine structural edges spanning only a few pixels in width and are easily obscured by cluttered ballast texture, rust and uneven illumination. Applying stride-2 downsampling directly attenuates the high-frequency edge information that separates defects from the background, and subsequent feature fusion cannot recover lost details. This study proposes MSSD-Net, a detection framework centred on a Multi-Scale Split Downsampling (MSSD) module that applies initial compression followed by parallel multi-branch extraction to preserve surviving fine-grained and multi-scale defect features. …</p></div>
+          <div class="gate-fade"></div>
+          <div class="gate-box members-only">
+            <h3>Keep reading for free</h3>
+            <p>Join CoreEngineers to read the full article, see all photos, comment and translate it into your language.</p>
+            <a class="btn big" href="../#/register">Join free</a> <a class="btn big ghost" href="../#/article/438">Sign in &amp; read</a>
+          </div>
+          
+          
+        </div>
+        <aside class="read-side">
+          <section class="side-box"><h4>About this paper</h4><p><b>Authors</b><br>Peihong Chen, Mingyang Lv, Shaobing Wu</p><p class="muted small">Summary of an open-access paper, shared with credit to its authors.</p></section>
+          <section class="side-box"><h4>Article info</h4><dl class="facts"><dt>Type</dt><dd>Research paper</dd><dt>Field</dt><dd>Civil Engineering</dd><dt>Topic</dt><dd>Transportation Engineering</dd><dt>Published</dt><dd><time datetime="2027-01-01T08:53:20.152072+00:00">1 January 2027</time></dd><dt>Reading time</dt><dd>1 min</dd><dt>Source</dt><dd>MDPI open-access journals</dd><dt>Journal</dt><dd>Infrastructures</dd><dt>Licence</dt><dd><a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></dd></dl></section>
+        </aside>
+      </div>
+    </article>
+    <section class="related"><h3 class="ornament">Related reading</h3>
+      <div class="related-grid"><article class="card has-thumb">
+      <a class="thumb" href="../a/436-shrinkage-reduction-with-increasing-steel-fiber-content-in-uhpc-with" tabindex="-1" aria-hidden="true"><img src="https://mdpi-res.com/buildings/buildings-17-00171/article_deploy/html/images/buildings-17-00171-g001.png" alt="" loading="lazy" referrerpolicy="no-referrer"></a>
+      <div class="who"><span>MDPI open-access journals</span></div>
+      <h2 dir="auto"><a href="../a/436-shrinkage-reduction-with-increasing-steel-fiber-content-in-uhpc-with">Shrinkage Reduction with Increasing Steel Fiber Content in UHPC with Different Binder Matrices and Prediction of Early-Age Tensile Stress Under Ring Restraint</a></h2>
+      <p dir="auto">Steel fibers help control restrained shrinkage cracking in ultra-high-performance concrete (UHPC), but the shrinkage-reduction benefits of incremental additions and early-age restrained tensile stress development across binder matrices require further clarification.…</p>
+      <div class="foot"><span class="kindtag research">Research paper</span><span class="tag civil">Civil Engineering</span>
+        <span>Concrete &amp; Building Materials</span><time datetime="2027-01-01T08:53:20.152072+00:00">1 January 2027</time></div>
+    </article><article class="card has-thumb">
+      <a class="thumb" href="../a/437-durability-performance-of-rice-husk-ash-ceramsite-pva-fiber-composite" tabindex="-1" aria-hidden="true"><img src="https://mdpi-res.com/buildings/buildings-17-00163/article_deploy/html/images/buildings-17-00163-g001.png" alt="" loading="lazy" referrerpolicy="no-referrer"></a>
+      <div class="who"><span>MDPI open-access journals</span></div>
+      <h2 dir="auto"><a href="../a/437-durability-performance-of-rice-husk-ash-ceramsite-pva-fiber-composite">Durability Performance of Rice-Husk-Ash–Ceramsite–PVA Fiber Composite Shotcrete Under High-Temperature Sodium Sulfate Erosion</a></h2>
+      <p dir="auto">Traditional support concrete suffers from insufficient durability and cannot adapt to the complex groundwater environments of deep mines. This study developed a novel composite shotcrete (CRHAFC) consisting of rice husk ash, ceramsite and PVA fiber. After determining the…</p>
+      <div class="foot"><span class="kindtag research">Research paper</span><span class="tag civil">Civil Engineering</span>
+        <span>Concrete &amp; Building Materials</span><time datetime="2027-01-01T08:53:20.152072+00:00">1 January 2027</time></div>
+    </article><article class="card has-thumb">
+      <a class="thumb" href="../a/442-numerical-assessment-of-fines-dependent-stability-evolution-of-granite" tabindex="-1" aria-hidden="true"><img src="https://mdpi-res.com/geotechnics/geotechnics-07-00001/article_deploy/html/images/geotechnics-07-00001-g001.png" alt="" loading="lazy" referrerpolicy="no-referrer"></a>
+      <div class="who"><span>MDPI open-access journals</span></div>
+      <h2 dir="auto"><a href="../a/442-numerical-assessment-of-fines-dependent-stability-evolution-of-granite">Numerical Assessment of Fines-Dependent Stability Evolution of Granite Residual Soil Slopes Under Long-Term Wetting–Drying Cycles</a></h2>
+      <p dir="auto">Long-term wetting–drying cycling can alter the mechanical properties of granite residual soil, and the resulting slope-stability response may depend on fines content rather than follow monotonic deterioration. Total-stress cohesion and internal friction angle were determined…</p>
+      <div class="foot"><span class="kindtag research">Research paper</span><span class="tag civil">Civil Engineering</span>
+        <span>Geotechnical Engineering</span><time datetime="2027-01-01T08:53:20.152072+00:00">1 January 2027</time></div>
+    </article><article class="card has-thumb">
+      <a class="thumb" href="../a/443-an-integrated-method-linking-crack-detection-and-parameter-measurement" tabindex="-1" aria-hidden="true"><img src="https://mdpi-res.com/buildings/buildings-17-00159/article_deploy/html/images/buildings-17-00159-g001.png" alt="" loading="lazy" referrerpolicy="no-referrer"></a>
+      <div class="who"><span>MDPI open-access journals</span></div>
+      <h2 dir="auto"><a href="../a/443-an-integrated-method-linking-crack-detection-and-parameter-measurement">An Integrated Method Linking Crack Detection and Parameter Measurement to Safety Assessment of Existing Buildings</a></h2>
+      <p dir="auto">Existing buildings may undergo changes in service loading, including rooftop photovoltaic (PV) retrofits, making traceable condition assessment important. This study develops an integrated workflow linking YOLOv8 crack detection, image-based geometric measurement, spatial…</p>
+      <div class="foot"><span class="kindtag research">Research paper</span><span class="tag civil">Civil Engineering</span>
+        <span>Structural Engineering</span><time datetime="2027-01-01T08:53:20.152072+00:00">1 January 2027</time></div>
+    </article><article class="card has-thumb">
+      <a class="thumb" href="../a/444-numerical-modeling-and-parametric-analysis-of-the-seismic-performance" tabindex="-1" aria-hidden="true"><img src="https://mdpi-res.com/buildings/buildings-17-00145/article_deploy/html/images/buildings-17-00145-g001.png" alt="" loading="lazy" referrerpolicy="no-referrer"></a>
+      <div class="who"><span>MDPI open-access journals</span></div>
+      <h2 dir="auto"><a href="../a/444-numerical-modeling-and-parametric-analysis-of-the-seismic-performance">Numerical Modeling and Parametric Analysis of the Seismic Performance of Damaged RC Bridge Piers Strengthened with Prestressed CFRP</a></h2>
+      <p dir="auto">Initial damage, carbon fiber-reinforced polymer (CFRP) jacket thickness, and prestress influence the seismic response of repaired reinforced concrete bridge piers. This study assesses a regional material-assignment procedure for fiber-based OpenSees models against 16 cyclic…</p>
+      <div class="foot"><span class="kindtag research">Research paper</span><span class="tag civil">Civil Engineering</span>
+        <span>Structural Engineering</span><time datetime="2027-01-01T08:53:20.152072+00:00">1 January 2027</time></div>
+    </article></div></section>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">CoreEngineers · Civil &amp; mechanical engineering research, R&amp;D and ideas ·
+      <a href="../a/">All articles</a> · <a href="../#/terms">Terms</a> · <a href="../#/terms?s=privacy">Privacy</a> · <button type="button" class="theme-link" data-theme-toggle><span class="when-light">Dark mode</span><span class="when-dark">Light mode</span></button></div>
+  </footer>
+</body>
+</html>
